@@ -36,6 +36,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: rgba(255, 181, 71, .22); border-radius: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
 
 /* ---------- background: hex grid, light pools, scan lines */
 .hud-bg { position: fixed; inset: 0; z-index: -1; pointer-events: none;
@@ -96,7 +97,8 @@ main > * { min-width: 0; }
   pointer-events: none; }
 .panel::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; border-top-left-radius: var(--radius); }
 .panel::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; border-bottom-right-radius: var(--radius); }
-.panel.grow { flex: 1; min-height: 0; overflow: auto; }
+.panel.grow { flex: 1; min-height: 150px; overflow-x: hidden; overflow-y: auto; }
+.col:first-child { overflow-y: auto; overflow-x: hidden; }   /* a short window scrolls the left column instead of squashing its panels */
 .scroll { overflow: auto; }
 h2 { margin: 0 0 10px; font: 700 11px var(--hud); letter-spacing: .22em; text-transform: uppercase; color: var(--accent); }
 h3 { margin: 18px 0 8px; font: 600 15px var(--ui); color: var(--accent-2); letter-spacing: .04em; }
