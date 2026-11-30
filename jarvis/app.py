@@ -19,6 +19,7 @@ from .agent.core import Agent
 from .agent.worker import Worker
 from .brain import Brain
 from .config import secret_status, settings
+from . import hotkey
 from .listener import Listener
 from .storage import Store, setup_logging
 from .tools import (discord, gamemode, games, github, google, home, microsoft, notion, outlook_classic, phone, routines, slack,
@@ -236,6 +237,9 @@ class Jarvis:
         except Exception as e:
             log.exception("wake word init")
             self.emit("warning", {"text": f"Wake word unavailable: {e}"})
+        self.hold_to_talk = hotkey.HoldToTalk(lambda: settings.get("ptt_key"),
+                                              lambda: settings.get("input_mode") == "push_to_talk",
+                                              self._ptt_down, self._ptt_up)
         if settings["tts_provider"] == "edge":  # first request pays a ~2 s connection setup; do it now
             threading.Thread(target=lambda: speech.synth_edge("Ready."), daemon=True).start()
         self.emit("state", {"state": "loading speech model"})
@@ -280,6 +284,19 @@ class Jarvis:
         self.brain.interrupt()
         speech.chime()
         self.emit("wake", {})
+
+    def _ptt_down(self):
+        """The hold-to-talk key went down: interrupt whatever Jarvis is doing and start recording."""
+        if not self.listener:
+            return
+        self.speaker.stop()
+        self.brain.interrupt()
+        if self.listener.ptt_begin():
+            self.emit("wake", {})
+
+    def _ptt_up(self):
+        if self.listener:
+            self.listener.ptt_end()
 
     def _on_utterance(self, audio):
         if not self.ready["stt"]:
@@ -368,6 +385,7 @@ class Api:
             "game_mode": {"on": self._j.game_mode},
             "overlay": {"on": bool(self._j.overlay)},
             "wake": {"model": settings.get("wake_model"), "phrase": speech.wake_phrase()},
+            "ptt": {"key": settings.get("ptt_key"), "label": hotkey.label(settings.get("ptt_key"))},
             "phone": self._phone_info(),
             "classroom": {"connected": google.connected("school")},
             "autostart": {"on": autostart.enabled()},
@@ -541,6 +559,15 @@ class Api:
         j.ready["wake"] = True
         j.store.log("settings", f"Wake word set to {speech.wake_phrase()}")
         return {"ok": True, "phrase": speech.wake_phrase()}
+
+    def set_ptt_key(self, key):
+        """Change the hold-to-talk key. key: KeyboardEvent.code names joined by '+', e.g. 'ControlRight' or 'ControlLeft+Space'."""
+        key = (key or "").strip()
+        if not hotkey.parse(key):
+            return {"ok": False, "error": "That key can't be used. Pick another (Enter, Backspace and Esc aren't allowed)."}
+        settings.update({"ptt_key": key})
+        self._j.store.log("settings", f"Hold-to-talk key set to {hotkey.label(key)}")
+        return {"ok": True, "key": key, "label": hotkey.label(key)}
 
     def send_text(self, text, source="text"):
         threading.Thread(target=self._j.brain.handle, args=(text, source), daemon=True).start()

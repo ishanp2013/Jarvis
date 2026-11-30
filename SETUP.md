@@ -8,6 +8,7 @@
    - optionally makes a desktop shortcut.
 2. Run **`Jarvis.bat`**, or use the shortcut.
 3. Say **"Hey Jarvis"**. You'll hear a short chime; then give your command. You can also press **Talk** (Ctrl+Space) or type in the box.
+   - **Prefer a key to a wake word?** Settings → Listening → *How do you want to talk to Jarvis?* → **Press and talk**. Hold the key, speak, let go. The default key is the right Ctrl; press **Change key** to pick another key or combination (for example F8 or Ctrl + Space). It works in any window. Pick a key you don't use for anything else, since other programs still see it.
 4. To interrupt, say "Hey Jarvis" again, press **Stop**, or press **Esc**. **Mic** closes the microphone completely.
 
 Your data is kept in `%LOCALAPPDATA%\JarvisAssistant`:

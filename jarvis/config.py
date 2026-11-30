@@ -27,6 +27,8 @@ DEFAULTS = {
     # voice input
     "mic_enabled": True,
     "wake_word_enabled": True,
+    "input_mode": "wake_word",       # wake_word = say "Hey Jarvis" | push_to_talk = hold a key and speak
+    "ptt_key": "ControlRight",       # the hold-to-talk key (KeyboardEvent.code names joined by +, e.g. "ControlLeft+Space")
     "wake_threshold": 0.5,
     "wake_model": "hey_jarvis",      # hey_jarvis | alexa | hey_mycroft | hey_rhasspy | path to your own .onnx model
     "wake_phrase_label": "",         # what to call a custom wake word on screen, e.g. "Hey Friday"

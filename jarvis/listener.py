@@ -29,6 +29,7 @@ class Listener:
         self.buf, self.speech_started, self.last_voice = [], False, 0.0
         self.clock = 0.0               # audio time in seconds (robust to processing lag, unlike wall-clock)
         self.level = 0.0
+        self.ptt, self.ptt_release = False, False   # True while a hold-to-talk key is being held
         threading.Thread(target=self._loop, daemon=True, name="listener").start()
 
     # -------- mic control
@@ -48,7 +49,7 @@ class Listener:
             self.stream.stop()
             self.stream.close()
             self.stream = None
-        self.mode = "idle"
+        self.mode, self.ptt = "idle", False
         self.emit("mic", {"on": False})
 
     def _cb(self, indata, frames, t, status):
@@ -69,6 +70,21 @@ class Listener:
 
     def cancel_listen(self):
         self.mode = "idle"
+        self.ptt = False
+
+    def ptt_begin(self):
+        """The talk key went down: record until it comes up (no silence timeout, no wake word)."""
+        if not self.stream:
+            return False
+        self.buf, self.speech_started = [], False
+        self.ptt, self.ptt_release = True, False
+        self.mode = "listening"
+        self.emit("state", {"state": "listening"})
+        return True
+
+    def ptt_end(self):
+        """The talk key came up: the loop sends what was recorded."""
+        self.ptt_release = True
 
     def _loop(self):
         last_level_emit = 0.0
@@ -85,7 +101,7 @@ class Listener:
             if self.mode == "idle":
                 if not self.hold_noise:
                     self.noise = 0.98 * self.noise + 0.02 * rms
-                if settings["wake_word_enabled"]:
+                if settings.get("input_mode", "wake_word") == "wake_word" and settings["wake_word_enabled"]:
                     score = self.wake.score(frame)
                     if score >= float(settings["wake_threshold"]):
                         self.wake.reset()
@@ -97,6 +113,16 @@ class Listener:
             # listening: simple energy endpointing relative to the room's noise floor
             threshold = max(self.noise * 2.5, 350)
             self.buf.append(frame)
+            if self.ptt:  # hold-to-talk: the key decides when you're done (or 30 s, so a stuck key can't record forever)
+                duration = len(self.buf) * FRAME / RATE
+                if self.ptt_release or duration > 30:
+                    audio, self.buf, self.mode, self.ptt = np.concatenate(self.buf), [], "idle", False
+                    self.wake.reset()
+                    if duration >= 0.3:
+                        threading.Thread(target=self.on_utterance, args=(audio,), daemon=True).start()
+                    else:
+                        self.emit("state", {"state": "idle"})
+                continue
             if rms > threshold:
                 self.speech_started, self.last_voice = True, self.clock
             elif not self.speech_started and self.clock > self.listen_deadline:

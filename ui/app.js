@@ -39,11 +39,13 @@ window.onJarvis = (kind, d) => {
       break;
     case "system": setSystem(d); break;
     case "ready": $("#st-stt").textContent = d.stt ? `ready (${S.stt_model})` : "unavailable";
-      $("#chip-wake").className = "chip " + (d.wake && S.wake_word_enabled ? "on" : "off"); break;
+      $("#chip-wake").className = "chip " + (d.wake && wakeListening() ? "on" : "off"); break;
   }
 };
 
 let wakePhrase = "Hey Jarvis";
+// True when Jarvis is waiting for the wake word (not in press-and-talk mode).
+const wakeListening = () => S.wake_word_enabled && S.input_mode !== "push_to_talk";
 
 function setGame(on) {
   window.gameMode = !!on;
@@ -307,6 +309,41 @@ function setValue(el, v) {
   el.value = v;
 }
 
+// ------------------------------------------------------------ hold-to-talk key picker
+let capturingKey = false;
+const MODIFIER_CODES = ["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"];
+
+function setupKeyCapture() {
+  const btn = $("#ptt-change"), box = $("#ptt-key"), status = $("#ptt-status");
+  if (!btn) return;
+  let held = [];   // codes pressed so far, in order, during this capture
+  const finish = () => { capturingKey = false; btn.textContent = "Change key"; document.removeEventListener("keydown", down, true); document.removeEventListener("keyup", up, true); };
+  const down = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (e.repeat) return;
+    if (e.code === "Escape") { finish(); status.textContent = "Cancelled. The key was not changed."; return; }
+    if (!held.includes(e.code) && held.length < 3) held.push(e.code);
+    box.value = held.join(" + ");
+  };
+  const up = async (e) => {   // letting go of the keys commits the choice
+    e.preventDefault(); e.stopPropagation();
+    if (!held.length) return;
+    // a combo like Ctrl+Space: modifiers first, then the key
+    held.sort((a, b) => MODIFIER_CODES.includes(b) - MODIFIER_CODES.includes(a));
+    const key = held.join("+"); held = []; finish();
+    const r = await api.set_ptt_key(key);
+    if (r.ok) { S.ptt_key = r.key; box.value = r.label; status.textContent = `Hold ${r.label}, speak, then let go.`; }
+    else { box.value = pttLabel; status.textContent = r.error; }
+  };
+  btn.onclick = () => {
+    if (capturingKey) { finish(); box.value = pttLabel; return; }
+    capturingKey = true; held = []; btn.textContent = "Cancel";
+    box.value = ""; status.textContent = "Press and hold the key you want, then let go. (Esc cancels)";
+    document.addEventListener("keydown", down, true); document.addEventListener("keyup", up, true);
+  };
+}
+let pttLabel = "";
+
 function bindSettings() {
   $$("[data-set]").forEach((el) => {
     const k = el.dataset.set;
@@ -410,7 +447,7 @@ function newBackupId() {
 
 async function refreshChips(secrets) {
   secrets = secrets || (await api.init()).secrets;
-  $("#chip-wake").className = "chip " + (S.wake_word_enabled ? "on" : "off");
+  $("#chip-wake").className = "chip " + (wakeListening() ? "on" : "off");
   const ai = $("#chip-ai");
   const names = { gemini: "Gemini", anthropic: "Claude", openai: "ChatGPT", openrouter: "OpenRouter", bazaarlink: "BazaarLink", orcarouter: "OrcaRouter", groq: "Groq",
     mistral: "Mistral", deepseek: "DeepSeek", xai: "Grok", ollama: "Ollama", custom: "Custom" };
@@ -480,6 +517,7 @@ async function refreshIntegrations(integ) {
     : ph.devices.map((d) => `${d.name}: ${d.reachable ? "connected" : "not reachable"}`).join(", ");
   setGame(integ.game_mode.on);
   wakePhrase = integ.wake.phrase; $("#st-wake").textContent = `"${wakePhrase}"`;
+  if (integ.ptt) { pttLabel = integ.ptt.label; if (!capturingKey) $("#ptt-key").value = pttLabel; }
   const builtIn = ["hey_jarvis", "alexa", "hey_mycroft", "hey_rhasspy"].includes(integ.wake.model);
   $("#wake-model").value = builtIn ? integ.wake.model : "custom";
   $("#wake-custom").classList.toggle("hidden", builtIn);
@@ -704,8 +742,10 @@ function wire() {
   };
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") api.stop();
-    if (e.ctrlKey && e.code === "Space") { e.preventDefault(); $("#btn-talk").click(); }
+    if (capturingKey) return;
+    if (e.ctrlKey && e.code === "Space" && S.input_mode !== "push_to_talk") { e.preventDefault(); $("#btn-talk").click(); }
   });
+  setupKeyCapture();
   $("#test-voice").onclick = () => api.test_voice();
   $("#refresh-activity").onclick = loadActivity;
   $("#clear-history").onclick = async () => {
@@ -892,7 +932,7 @@ window.addEventListener("pywebviewready", async () => {
   if (addBackup) addBackup.onclick = () => { BACKUPS.push({ id: newBackupId(), provider: "openrouter", model: "" }); saveBackups(); };
   setMic(init.mic); setState(init.state);
   $("#chip-net").className = "chip " + (navigator.onLine ? "on" : "off");
-  $("#chip-wake").className = "chip " + (S.wake_word_enabled ? "on" : "off");
+  $("#chip-wake").className = "chip " + (wakeListening() ? "on" : "off");
   if (init.ready.stt) $("#st-stt").textContent = `ready (${S.stt_model})`;
   init.history.forEach(addMessage);
   await loadTeam();

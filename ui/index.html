@@ -62,7 +62,7 @@
     <div class="hint" id="hint">Say "Hey Jarvis", or press Talk.</div>
     <div class="controls">
       <button id="btn-mic" class="round" title="Microphone on/off">Mic</button>
-      <button id="btn-talk" class="round primary" title="Talk (Ctrl+Space)">Talk</button>
+      <button id="btn-talk" class="round primary" title="Talk">Talk</button>
       <button id="btn-stop" class="round danger" title="Stop (Esc)">Stop</button>
     </div>
     <form id="ask" autocomplete="off">
@@ -154,7 +154,15 @@
       <label>Jarvis calls you <input data-set="honorific" placeholder="e.g. sir (leave empty for nothing)"><small>added to the end of every reply</small></label>
 
       <h3>Listening</h3>
-      <label class="check"><input type="checkbox" data-set="wake_word_enabled"> Listen for the wake word</label>
+      <label>How do you want to talk to Jarvis?
+        <select data-set="input_mode"><option value="wake_word">Wake word: say "Hey Jarvis"</option><option value="push_to_talk">Press and talk: hold a key while you speak</option></select></label>
+      <div id="ptt-group" class="group hidden" data-show="input_mode=push_to_talk">
+        <label>Hold-to-talk key
+          <div class="row"><input id="ptt-key" readonly placeholder="click, then press a key" spellcheck="false"><button class="small" id="ptt-change">Change key</button></div></label>
+        <p class="muted" id="ptt-status">Hold the key, speak, then let go. It works in any window.</p>
+        <p class="muted">Click <b>Change key</b>, then press and hold the key or combination you want (for example F8 or Ctrl + Space) and let go. Enter, Backspace and Esc can't be used. The key still does its normal job in other programs, so pick one you don't use.</p>
+      </div>
+      <div id="wake-group" data-show="input_mode=wake_word">
       <label>Wake word
         <select id="wake-model"><option value="hey_jarvis">Hey Jarvis</option><option value="alexa">Alexa</option><option value="hey_mycroft">Hey Mycroft</option><option value="hey_rhasspy">Hey Rhasspy</option><option value="custom">My own wake word (.onnx file)</option></select></label>
       <div id="wake-custom" class="group hidden">
@@ -164,6 +172,7 @@
       </div>
       <div class="row"><span id="wake-status" class="muted"></span><button class="small" id="wake-apply">Use this wake word</button></div>
       <label>Wake sensitivity <input type="range" min="0.3" max="0.9" step="0.05" data-set="wake_threshold"><small>lower = triggers more easily</small></label>
+      </div>
       <label>Listen again after a reply
         <select data-set="follow_up_mode"><option value="smart">Only when Jarvis asks me something (recommended)</option><option value="always">After every reply</option><option value="off">Never: I'll say "Jarvis" each time</option></select></label>
       <label>How long to listen (seconds, a question gets at least 8) <input type="number" min="0" max="20" data-set="follow_up_seconds"></label>
