@@ -68,6 +68,7 @@ DEFAULTS = {
     "custom_url": "http://127.0.0.1:1234/v1",
     "ollama_model": "qwen2.5:3b",
     "ollama_url": "http://127.0.0.1:11434",
+    "ollama_think": False,           # let thinking models (Qwen3.5...) reason before answering: smarter but much slower
     "history_turns": 8,
     "stream_replies": True,          # start speaking while the AI is still writing its answer
     "vision_model": "",              # model for "what's on my screen"; empty = the chat model (OpenRouter picks a free one)

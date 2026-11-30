@@ -1516,7 +1516,8 @@ class Brain:
         msgs += [{"role": m["role"], "content": m["text"]} for m in self._history()]
         msgs.append({"role": "user", "content": text})
         for _ in range(6):
-            body = {"model": providers.model(providers.current()), "messages": msgs, "tools": tools, "stream": bool(self._live)}
+            body = {"model": providers.model(providers.current()), "messages": msgs, "tools": tools, "stream": bool(self._live),
+                    "think": bool(settings.get("ollama_think", False))}   # thinking models (Qwen3.5) take ~25 s to answer if left on
             if self._live:
                 msg = {"role": "assistant", "content": "", "tool_calls": []}
                 with httpx.stream("POST", settings["ollama_url"] + "/api/chat", json=body, timeout=180) as r:
@@ -1726,6 +1727,7 @@ class Brain:
             elif p["kind"] == "ollama":
                 r = httpx.post(settings["ollama_url"] + "/api/chat", timeout=300, json={
                     "model": override or providers.model(providers.current()), "stream": False,
+                    "think": bool(settings.get("ollama_think", False)),
                     "messages": [{"role": "user", "content": prompt, "images": [b64]}]})
                 r.raise_for_status()
                 answer = r.json()["message"].get("content", "")

@@ -197,6 +197,7 @@ def _complete_one(system, prompt, kind, max_tokens, agent):
         if p["kind"] == "ollama":
             r = httpx.post(settings["ollama_url"] + "/api/chat", timeout=600, json={
                 "model": providers.model(providers.current()), "stream": False,
+                "think": bool(settings.get("ollama_think", False)),
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]})
             r.raise_for_status()
             return r.json()["message"].get("content", "")
