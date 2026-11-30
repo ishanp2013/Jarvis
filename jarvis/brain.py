@@ -579,6 +579,7 @@ class Brain:
         self.lock = threading.Lock()
         self.cancel_gen = 0
         self._live = None           # while streaming: receives the AI's reply text as it's written
+        self._lead, self._lead_done = "", True   # the leader's first sentence, held back while it might be "I'll ask Scout..."
         self.source = "text"        # where the current request came from: voice, text (dashboard) or phone
         self.set_game_mode = None   # set by the app: callable(on: bool) -> str
         self.agent = None           # set by the app: the background agent (task list, checks)
@@ -1261,7 +1262,9 @@ class Brain:
             text += ("\n\nYou lead a team. Answer greetings, general knowledge and opinions yourself. For anything that needs "
                      "doing or looking up, pass it to the right specialist with an ask_ tool: Scholar (school, tasks, deadlines), "
                      "Forge (making files), Herald (messages and email), Operator (laptop and phone), Scout (research and "
-                     "facts). Their answer reaches the user directly.")
+                     "facts). Their answer reaches the user directly. When you pass something on, call the ask_ tool at once "
+                     "and say nothing before it: never announce who you are asking or passing it to ('I'll ask Scout...', 'Passing that to "
+                     "Forge...', 'Let me get Herald on it'), the user only wants the answer.")
         return text
 
     def _tools(self):
@@ -1425,6 +1428,7 @@ class Brain:
     def _llm_once(self, text, direct):
         sources = []
         self._final = []  # specialists' answers, which go to the user as they are
+        self._lead, self._lead_done = "", False
         prev = self.acting
         if self.acting is None and settings.get("team_mode", True):
             self.acting = "jarvis"  # the leader: talks, and passes work to the team
@@ -1434,7 +1438,11 @@ class Brain:
                 reply = " ".join(self._final) if self._final else out.get("error", "Done.")
             else:
                 reply = self._provider_loop()(text, sources)
+                if self.acting == "jarvis":
+                    reply = self._DELEGATION_LEAD.sub("", reply or "", count=1)
         finally:
+            if not self._lead_done:
+                self._flush_lead()  # a short reply that never reached a sentence end
             self.acting = prev
         seen, uniq = set(), []
         for s in sources:
@@ -1459,9 +1467,33 @@ class Brain:
             return "I can't reach the AI service. Check your internet connection."
         return f"The AI request failed: {msg[:150]}"
 
+    # "I'll ask Scout to look that up." said before handing a question to a specialist: the user only wants the answer.
+    _DELEGATION_LEAD = re.compile(
+        r"^\s*(?:(?:ok(?:ay)?|right|sure|certainly|alright|very well|of course|one moment|just a moment|hold on)[,.!]?\s+)*"
+        r"(?:(?:i(?:'ll|’ll| will| shall| will now|'m going to| am going to)|we(?:'ll|’ll| will)|let me|allow me to|passing|asking|"
+        r"handing|forwarding|sending|getting|checking with|consulting|over to|turning to|bringing in|delegating)\b"
+        r"[^.!?:…\n]*\b(?:scout|scholar|forge|herald|operator)\b"
+        r"|\b(?:scout|scholar|forge|herald|operator)\b(?: will| is going to| can| should| is on)\b)"
+        r"[^.!?:…\n]*(?:[.!?:…]+|$)\s*", re.I)
+
     def _emit_text(self, delta):
-        if self._live and delta:
+        if not (self._live and delta):
+            return
+        if self.acting != "jarvis" or self._lead_done:
             self._live(delta)
+            return
+        # The leader's first sentence is held back until we know it isn't an announcement of who it's asking.
+        self._lead += delta
+        if len(self._lead) < 140 and not re.search(r"[.!?:…]\s|\n", self._lead):
+            return
+        self._flush_lead()
+
+    def _flush_lead(self):
+        text, self._lead, self._lead_done = self._lead, "", True
+        if text:
+            text = self._DELEGATION_LEAD.sub("", text, count=1)
+            if text.strip() and self._live:
+                self._live(text)
 
     def _gemini(self, text, sources):
         from google import genai
