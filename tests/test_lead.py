@@ -12,7 +12,8 @@ class DelegationLeadTests(unittest.TestCase):
                   "One moment, I'm going to have Operator open that.", "I’ll ask Scout to find out…",
                   "Passing that to Forge.", "Asking Herald to send it.", "Handing this over to Operator.", "Over to Scholar.",
                   "Let me get Scholar on that.", "I'll have Herald draft that.", "Forge will put that together.",
-                  "Okay, I'll ask Scholar to check your deadlines.", "Let me check with Scout.", "I'll pass this to Operator."):
+                  "Okay, I'll ask Scholar to check your deadlines.", "Let me check with Scout.", "I'll pass this to Operator.",
+                  "Operator, check if there's an unsaved document on my desktop.", "Scout, find the latest news."):
             self.assertEqual(self._strip(s + " Paris is the capital.").strip(), "Paris is the capital.", s)
             self.assertEqual(self._strip(s).strip(), "", s)
 

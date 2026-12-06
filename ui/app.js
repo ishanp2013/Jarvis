@@ -509,8 +509,7 @@ async function refreshIntegrations(integ) {
   });
   const url = $('[data-service="home"] [data-url]'); if (url && !url.value) url.value = S.home_url || "";
   $("#games-status").textContent = integ.games.count ? `${integ.games.count} games found in Steam and Epic.` : "No Steam or Epic games found.";
-  $("#overlay-toggle").checked = integ.overlay.on;
-  $("#autostart-toggle").checked = integ.autostart.on;
+  $("#overlay-toggle").checked = integ.overlay.on;  $("#autostart-toggle").checked = integ.autostart.on;
   const ph = integ.phone;
   $("#phone-status").textContent = !ph.installed ? "KDE Connect isn't installed on this laptop."
     : !ph.devices.length ? "No phone paired in KDE Connect yet."
@@ -837,6 +836,8 @@ function wire() {
   $("#phone-notes").onclick = async () => { $("#phone-out").textContent = "Checking…"; $("#phone-out").textContent = await api.phone_notifications(); };
   $("#phone-yt").onclick = async () => { $("#phone-out").textContent = await api.phone_open("youtube"); };
   $("#autostart-toggle").onchange = async (e) => { e.target.checked = await api.set_autostart(e.target.checked); };
+  $("#restart-jarvis").onclick = async () => { toast("Restarting Jarvis… this window will close and reopen in a few seconds."); await api.restart_jarvis(); };
+  $("#quit-jarvis").onclick = async () => { if (confirm("Close Jarvis completely? It will stop listening until you open it again.")) { toast("Closing Jarvis…"); await api.quit_jarvis(); } };
   $("#pair-start").onclick = async () => {
     const r = await api.pair_start();
     $("#pair-box").classList.remove("hidden");

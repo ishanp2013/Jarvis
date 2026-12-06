@@ -17,9 +17,9 @@ import uuid
 
 import httpx
 
-from . import ai, providers, team
+from . import ai, personality, providers, team
 from .config import get_secret, settings
-from .tools import (discord, files, games, github, google, home, layout, microsoft, notion, outlook_classic, routines,
+from .tools import (codefiles, discord, files, games, github, google, home, layout, microsoft, notion, outlook_classic, routines,
                     phone, screen, slack, smalltalk, spotify, system, telegram, uia, weather, web, whatsapp, youtube)
 from .tools import windows as win
 
@@ -440,6 +440,15 @@ def t_prepare(kind, topic, requirements=""):
     return {"status": "started", "note": "Tell the user it's being prepared and they'll be told when it's ready."}
 
 
+@tool("write_code_file", "Create a code or text file on the user's computer, saved in its own project folder under Documents\\Jarvis Projects: "
+      "an HTML game or web page, CSS, JavaScript, a Python script, notes, and so on. Write the COMPLETE, working file content yourself, "
+      "then call this once per file (a simple game fits in one self-contained .html file). It never overwrites anything and never runs the file.",
+      {"project": ("string", "a short project folder name, e.g. 'Racing Game'"), "filename": ("string", "the file name with its extension, e.g. 'index.html'"),
+       "content": ("string", "the complete file content")}, ["project", "filename", "content"])
+def t_write_code_file(project, filename, content):
+    return codefiles.write(project, filename, content)
+
+
 _AGENT = [None]  # the running agent, for the task tools above
 _WORKER = [None]  # the running worker, for prepare_work
 
@@ -457,7 +466,7 @@ def _ask_tool(name, when):
 _ask_tool("scholar", "school, assignments, homework, tests, deadlines, the user's task list and reminders, Google "
           "Classroom, what's on the calendar")
 _ask_tool("forge", "making a file: presentations, slides, documents, reports, essays, study notes, revision sheets, "
-          "spreadsheets, summarising a PDF")
+          "spreadsheets, summarising a PDF, and code files such as an HTML game, a web page or a script (it saves them in a folder)")
 _ask_tool("herald", "email, WhatsApp, Discord, Slack and Telegram: reading, writing, replying and sending messages; "
           "adding calendar events; opening GitHub issues; adding notes to Notion")
 _ask_tool("operator", "the laptop and phone: opening, closing and arranging apps, finding files, pressing buttons, "
@@ -534,6 +543,21 @@ SCREEN_RE = re.compile(r"^(?:what(?:'s| is) (?:on|showing on) (?:my |the )?scree
                        r"|what am i looking at|can you see (?:this|my screen)|(?:explain|read|describe|summari[sz]e|translate|"
                        r"fix|solve|what(?:'s| is| does)) (?:this|the|my) (?:error|screen|window|page|message|code|question|chart"
                        r"|problem|image)(?: (?:mean|say|on (?:my |the )?screen))?)(.*)$")
+# Looser ways of asking: "what is this on my screen?", "can you tell me what's on my screen", "explain this page".
+# A screenshot is taken only when the user's words are a question or request about the screen (not "turn off my screen").
+SCREEN_LOOSE = re.compile(r"\b(?:(?:on|in|at|from|off) (?:my |the |this )?(?:screen|display|monitor)|(?:my|the|this|current) screen"
+                          r"|on[- ]?screen|this (?:window|page|tab|error|app|website|document))\b", re.I)
+SCREEN_QUESTION = re.compile(r"^(?:(?:hey |ok |okay )?(?:jarvis,? )?)?(?:please )?(?:can you |could you |would you )?(?:what|who|which|where|why|how|"
+                             r"explain|describe|read|tell|show|look|check|see|summari[sz]e|translate|solve|fix|help|is|are|does|do)\b", re.I)
+SCREEN_NOT = re.compile(r"\b(?:lock|turn (?:the |my )?(?:screen )?(?:on|off)|switch (?:the |my )?(?:screen )?(?:on|off)|brightness|record|share|"
+                        r"mirror|cast|resolution|time ?out|saver|screenshot|screen ?shot|capture|rotate|extend|duplicate|wallpaper|sleep)\b", re.I)
+
+
+def asks_about_screen(t):
+    """True when the user's own words are about what's on their screen."""
+    return bool(SCREEN_RE.match(t) or (SCREEN_LOOSE.search(t) and SCREEN_QUESTION.match(t) and not SCREEN_NOT.search(t)))
+
+
 # Web apps that "open X" should open in the browser rather than look for an installed program.
 SITES = {"google classroom": "https://classroom.google.com", "classroom": "https://classroom.google.com",
          "gmail": "https://mail.google.com", "google drive": "https://drive.google.com", "drive": "https://drive.google.com",
@@ -556,8 +580,26 @@ SEND_ASK = re.compile(
 PERSONAL_RE = re.compile(r"\b(e-?mails?|inbox|mail|calendar|schedule|meetings?|appointments?|events?|tasks?|to ?do|remind|"
                          r"discord|announcements?|notion|drive|slack|telegram)\b")
 
+# Closing / restarting Jarvis itself. Only a whole short command addressed to Jarvis (not "close the door", not "close chrome").
+_SELF = r"(?:yourself|your ?self|urself|ur ?self|jarvis|the assistant|the jarvis app|jarvis app|this app|the app)"
+_TAIL = r"(?:[, ]+(?:you|u|already|now|right now|please|just|dumbass|dumas|idiot|stupid|useless|bro|bruh|man|mate)\b[\w ]{0,20})?"
+QUIT_RE = re.compile(rf"^(?:(?:hey |ok |okay |just |please |can you |could you |go and |go |i said |i want you to |you should )*)"
+                     rf"(?:close|quit|exit|shut ?down|shut ?off|turn off|switch off|kill|terminate|end|stop)\s+{_SELF}{_TAIL}$")
+RESTART_RE = re.compile(rf"^(?:(?:hey |ok |okay |just |please |can you |could you )*)(?:restart|reboot|relaunch|reload)\s+{_SELF}{_TAIL}$")
+
 # ------------------------------------------------------------------ brain
+HONORIFIC_MODES = ("jarvis", "polite")   # the other personalities don't call the user "sir"
+
+
+def honorific():
+    """What to call the user at the end of replies ("sir"), or "" when off or when the chosen personality doesn't use it."""
+    if settings.get("personality", "jarvis") not in HONORIFIC_MODES:
+        return ""
+    return (settings.get("honorific") or "").strip()
+
+
 PERSONA = """You are {name}, a calm, capable personal desktop assistant with a dry British wit, running on the user's Windows 11 PC.
+You were created by Ishan. If anyone asks who made, built or created you, the answer is Ishan.
 Your replies are usually spoken aloud: keep them short (1 to 3 sentences) unless the user asks for detail. No markdown, no emoji.
 Use tools to act; never claim you did something unless a tool returned success.
 For facts you are not sure about, or anything recent, use web_search or web_news, then read_webpage if needed. Say which source you used, and say plainly when information is uncertain or conflicting.
@@ -582,6 +624,7 @@ class Brain:
         self._lead, self._lead_done = "", True   # the leader's first sentence, held back while it might be "I'll ask Scout..."
         self.source = "text"        # where the current request came from: voice, text (dashboard) or phone
         self.set_game_mode = None   # set by the app: callable(on: bool) -> str
+        self.quit_app = None        # set by the app: callable(restart: bool) -> str, closes or restarts Jarvis itself
         self.agent = None           # set by the app: the background agent (task list, checks)
         self.worker = None          # set by the app: prepares presentations, documents and notes
         self.briefing_fn = None     # set by the app: the welcome-back briefing, as text
@@ -717,7 +760,7 @@ class Brain:
         return st
 
     def _finish_stream(self, st, reply, sources):
-        h = (settings.get("honorific") or "").strip()
+        h = honorific()
         if reply and reply.strip() not in st.text:  # e.g. an error after some text was already spoken
             st.feed(" " + reply.strip())
         full = st.text.strip()
@@ -748,7 +791,7 @@ class Brain:
     @staticmethod
     def _address(reply):
         """End the reply with the user's honorific ('Opening YouTube, sir.'), unless it already uses it."""
-        h = (settings.get("honorific") or "").strip()
+        h = honorific()
         reply = reply.rstrip()
         if not h or not reply or re.search(rf"\b{re.escape(h)}\b", reply, re.I):
             return reply
@@ -802,7 +845,13 @@ class Brain:
 
         if m(r"^(stop|never ?mind|be quiet|quiet|shut up|silence|that's all|thanks?,? that's all)$"):
             return ""
-        if (chat := smalltalk.reply(t)) is not None:
+        # "close yourself", "quit jarvis", "kill urself" (said in anger at the assistant): close Jarvis itself. "restart yourself": restart it.
+        if self.quit_app and QUIT_RE.match(t):
+            return self.quit_app(False)
+        if self.quit_app and RESTART_RE.match(t):
+            return self.quit_app(True)
+        # Canned small talk is always polite, so in a personality like "toxic" the AI answers instead (when there is one)
+        if (chat := smalltalk.reply(t)) is not None and not (settings.get("personality") == "toxic" and self._llm_available()):
             return chat
         t = re.sub(r"^(?:hi|hello|hey|yo|ok|okay|please)\b[,!.]?\s+(?=\w)", "", t)  # "hi, open notepad" -> "open notepad"
         if m(r"^(mute|disable|turn off) (the )?(mic|microphone)"):
@@ -888,7 +937,7 @@ class Brain:
                 return self.set_game_mode(on)
         self._qowner = "operator"
         # screen: "what's on my screen", "explain this error"
-        if r := SCREEN_RE.match(t):
+        if asks_about_screen(t):
             if not self._llm_available():
                 return "Looking at your screen needs an AI model. Add one in Settings."
             self.emit("activity", {"text": "Looking at your screen"})
@@ -1246,23 +1295,30 @@ class Brain:
     def _system(self):
         mems = "\n".join(f"- {m['text']}" for m in self.store.memories()[-30:]) or "- (nothing yet)"
         user = f"The user's name is {settings['user_name']}." if settings["user_name"] else ""
-        if settings.get("honorific"):
-            user += f" Address the user respectfully as \"{settings['honorific']}\"."
+        if honorific():
+            user += f" Address the user respectfully as \"{honorific()}\"."
         if self._private_cloud():
             user += (" Private mode is on, so the user's email, calendar, tasks, Discord, GitHub, Notion, Google Drive, Slack, "
                      "Telegram and phone notifications are hidden from you. If they ask about those, say private mode keeps them away from online AI, "
                      "and that they can turn it off in Settings, or use a simple command like 'check my email'.")
         now = dt.datetime.now().strftime("%A %d %B %Y, %H:%M")
         a = team.agent(self.acting) if self.acting else None
+        tone = personality.instruction(settings.get("personality"))
+        # The chosen personality replaces the built-in "dry British wit" (which otherwise leaks sarcasm into every mode).
+        tone = ("\n\nYOUR PERSONALITY. This overrides any other style guidance, including wit or sarcasm. It is tone only: facts, tools "
+                f"and safety rules stay exactly the same. {tone}") if tone else ""
         if a and a.name != "jarvis":  # a specialist: its own instructions, plus who it works for
             return (f"{a.instructions}\nYou work for {settings['assistant_name']}, the user's personal assistant, who passed "
-                    f"you this request. Current local time: {now}. {user}\nThings the user asked to be remembered:\n{mems}")
+                    f"you this request. Current local time: {now}. {user}{tone}\nThings the user asked to be remembered:\n{mems}")
         text = PERSONA.format(name=settings["assistant_name"], now=now, user=user, memories=mems)
+        if tone:
+            text = text.replace("a calm, capable personal desktop assistant with a dry British wit", "a capable personal desktop assistant") + tone
         if a:  # the leader
             text += ("\n\nYou lead a team. Answer greetings, general knowledge and opinions yourself. For anything that needs "
                      "doing or looking up, pass it to the right specialist with an ask_ tool: Scholar (school, tasks, deadlines), "
                      "Forge (making files), Herald (messages and email), Operator (laptop and phone), Scout (research and "
-                     "facts). Their answer reaches the user directly. When you pass something on, call the ask_ tool at once "
+                     "facts). Operator can also look at the user's screen (a screenshot) when they ask about it, so never say you "
+                     "can't see the screen; pass it to Operator. Their answer reaches the user directly. When you pass something on, call the ask_ tool at once "
                      "and say nothing before it: never announce who you are asking or passing it to ('I'll ask Scout...', 'Passing that to "
                      "Forge...', 'Let me get Herald on it'), the user only wants the answer.")
         return text
@@ -1473,7 +1529,8 @@ class Brain:
         r"(?:(?:i(?:'ll|’ll| will| shall| will now|'m going to| am going to)|we(?:'ll|’ll| will)|let me|allow me to|passing|asking|"
         r"handing|forwarding|sending|getting|checking with|consulting|over to|turning to|bringing in|delegating)\b"
         r"[^.!?:…\n]*\b(?:scout|scholar|forge|herald|operator)\b"
-        r"|\b(?:scout|scholar|forge|herald|operator)\b(?: will| is going to| can| should| is on)\b)"
+        r"|\b(?:scout|scholar|forge|herald|operator)\b(?: will| is going to| can| should| is on)\b"
+        r"|\b(?:scout|scholar|forge|herald|operator)\b,\s)"   # "Operator, check my files."
         r"[^.!?:…\n]*(?:[.!?:…]+|$)\s*", re.I)
 
     def _emit_text(self, delta):

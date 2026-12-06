@@ -21,6 +21,7 @@ DEFAULTS = {
     "assistant_name": "Jarvis",
     "user_name": "",
     "honorific": "sir",              # added to the end of every reply; empty = off
+    "personality": "jarvis",         # how Jarvis talks: a key of personality.MODES
     "confirm_close": False,          # ask before closing apps
     "confirm_sends": False,          # ask before sending messages/emails the user asked for
     "routines": {},                # "focus mode": ["close discord", "open notepad"]

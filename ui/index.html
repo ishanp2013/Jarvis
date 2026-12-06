@@ -153,6 +153,17 @@
       <label>Home city (for weather) <input data-set="weather_place" placeholder="e.g. Dubai"></label>
       <label>Jarvis calls you <input data-set="honorific" placeholder="e.g. sir (leave empty for nothing)"><small>added to the end of every reply</small></label>
 
+      <h3>Personality</h3>
+      <label>How should Jarvis behave?
+        <select data-set="personality">
+          <option value="jarvis">Jarvis (calm, dry British wit)</option>
+          <option value="normal">Normal (plain and neutral)</option>
+          <option value="helpful">Helpful (practical, gets it done)</option>
+          <option value="kind">Kind (warm and encouraging)</option>
+          <option value="polite">Polite (courteous and respectful)</option>
+          <option value="toxic">Toxic (playful trash-talk)</option>
+        </select><small>Changes how Jarvis talks, never what it can do. Applies to AI answers; instant commands keep their short fixed replies.</small></label>
+
       <h3>Listening</h3>
       <label>How do you want to talk to Jarvis?
         <select data-set="input_mode"><option value="wake_word">Wake word: say "Hey Jarvis"</option><option value="push_to_talk">Press and talk: hold a key while you speak</option></select></label>
@@ -302,6 +313,8 @@
 
       <h3>Phone and background</h3>
       <label class="check"><input type="checkbox" id="autostart-toggle"> Start Jarvis in the background when I sign in to Windows</label>
+      <div class="row"><span class="muted">You can also say "close yourself" or "restart yourself".</span>
+        <span><button class="small" id="restart-jarvis">Restart Jarvis</button> <button class="small danger" id="quit-jarvis">Close Jarvis</button></span></div>
       <label class="check"><input type="checkbox" data-set="keep_awake_on_ac"> Keep the laptop awake while it's plugged in (so background work and the phone keep working; closing the lid still sleeps it)</label>
       <div class="card">
         <div class="row"><b>Phone access</b><span id="remote-status" class="muted">checking…</span></div>

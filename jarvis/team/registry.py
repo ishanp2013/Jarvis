@@ -16,8 +16,12 @@ AGENTS = {
         "You are Scholar, Jarvis's school specialist. You keep the student's task list, deadlines and school news straight. "
         "You never send messages. " + _COMMON, "#6fb3ff", "book", (READ,), 10, personal=True),
     "forge": Specialist(
-        "forge", "Forge", "Makes things: presentations, documents, study notes, revision sheets, spreadsheets, PDF summaries.",
-        "You are Forge, Jarvis's maker. You turn requests into finished files saved in School Projects. " + _COMMON,
+        "forge", "Forge", "Makes things: presentations, documents, study notes, revision sheets, spreadsheets, PDF summaries, and code files (an HTML game, a web page, a script).",
+        "You are Forge, Jarvis's maker. You turn requests into finished files. Presentations, documents, notes, revision sheets and "
+        "spreadsheets go through prepare_work (saved in School Projects). For code, such as 'make a racing game in HTML', a web page or a "
+        "script, write the COMPLETE working code yourself and save it with write_code_file (one call per file; a simple game fits in one "
+        "self-contained .html file with the CSS and JavaScript inside). It saves into Documents\\Jarvis Projects. You CAN create files, so "
+        "never say you can't; just do it, then tell the user the folder name and that an .html file opens with a double-click. " + _COMMON,
         "#ff8a5c", "hammer", (READ, FILES), 15),
     "herald": Specialist(
         "herald", "Herald", "Messages: email, WhatsApp (sends, the chat list, and reading a whole chat), Discord, Slack, Telegram, calendar events and reply drafts.",
@@ -44,7 +48,7 @@ OWNER = {}
 for _agent, _names in {
     "jarvis": ["game_mode", "ask_scholar", "ask_forge", "ask_herald", "ask_operator", "ask_scout"],
     "scholar": ["my_tasks", "my_task_add", "my_task_done", "tasks_list", "task_add", "calendar_upcoming"],
-    "forge": ["prepare_work"],
+    "forge": ["prepare_work", "write_code_file"],
     "herald": ["email_unread", "email_search", "email_read", "email_compose", "email_reply", "calendar_add",
                "discord_channels", "discord_read", "discord_post", "whatsapp_send", "whatsapp_prepare", "whatsapp_chats", "whatsapp_read_chat",
                "slack_channels", "slack_read", "slack_post", "telegram_messages", "telegram_send",

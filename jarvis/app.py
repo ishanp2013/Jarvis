@@ -13,7 +13,7 @@ import subprocess
 import psutil
 import webview
 
-from . import ai, autostart, config, power, providers, speech, team
+from . import ai, autostart, config, personality, power, providers, speech, team
 from . import brain as brain_module
 from .agent.core import Agent
 from .agent.worker import Worker
@@ -56,6 +56,7 @@ class Jarvis:
                                       lambda v: self.emit("voice_level", {"rms": round(v, 3)}))
         self.brain = Brain(self.store, self.emit, self.speak, lambda: self.listener)
         self.brain.set_game_mode = lambda on: self.set_game_mode(on)
+        self.brain.quit_app = lambda restart=False: self.quit_app(restart)
         self.worker = Worker(self.store, self.notify)
         self.agent = Agent(self.store, self.notify, self._reply_card, self._agent_paused, self._auto_prepare)
         self.brain.worker = self.worker
@@ -220,6 +221,34 @@ class Jarvis:
             self.overlay = subprocess.Popen([sys.executable, "-m", "jarvis", "--overlay", str(self.port), str(x), str(y),
                                              str(os.getpid())],
                                             cwd=str(ROOT), creationflags=subprocess.CREATE_NO_WINDOW)
+
+    # ---------- closing and restarting Jarvis itself ("close yourself", the Restart button)
+    def quit_app(self, restart=False):
+        """Say a short goodbye in the current personality, then close Jarvis completely (or restart it). Returns what to say."""
+        mode = settings.get("personality")
+        threading.Thread(target=self._shutdown, args=(restart,), daemon=True, name="shutdown").start()
+        return personality.restarting(mode) if restart else personality.goodbye(mode)
+
+    def _shutdown(self, restart):
+        time.sleep(1.3)                       # let the goodbye start
+        t = time.time()
+        while self.speaker.speaking and time.time() - t < 9:
+            time.sleep(0.2)
+        time.sleep(0.4)
+        others = _jarvis_procs()
+        if restart:                           # a small helper waits for this process to end, then starts a fresh one
+            args = [_pythonw(), "-W", "ignore", "-m", "jarvis", "--restart-core", str(os.getpid()), "--port", str(self.port or 8765)]
+            if any(kind == "dashboard" for _, kind in others):
+                args.append("--reopen")
+            subprocess.Popen(args, cwd=str(ROOT), creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
+        for p, kind in others:                # the dashboard window, the orb: every part of Jarvis except the helper
+            if kind != "helper":
+                try:
+                    p.terminate()
+                except psutil.Error:
+                    pass
+        log.info("closing Jarvis (%s)", "restart" if restart else "quit")
+        os._exit(0)
 
     def show_dashboard(self):
         """Opens (or brings forward) the dashboard window, a separate small process."""
@@ -702,6 +731,14 @@ class Api:
                 pass
         return out
 
+    def quit_jarvis(self):
+        """Close Jarvis completely (the engine, this window, the orb)."""
+        return self._j.quit_app(False)
+
+    def restart_jarvis(self):
+        """Close Jarvis and start it again, reopening the dashboard if it was open."""
+        return self._j.quit_app(True)
+
     def set_autostart(self, on):
         autostart.set_enabled(bool(on))
         self._j.store.log("settings", f"Start at sign-in {'on' if on else 'off'}")
@@ -988,6 +1025,58 @@ def _tailscale():
     return shutil.which("tailscale")
 
 
+def _jarvis_procs():
+    """The other running Jarvis processes: [(process, kind)] with kind core, dashboard, overlay or helper."""
+    me, out = os.getpid(), []
+    for p in psutil.process_iter(["pid", "name", "cmdline"]):
+        try:
+            if p.info["pid"] == me or not (p.info["name"] or "").lower().startswith("python"):
+                continue
+            line = " ".join(p.info["cmdline"] or [])
+            if "-m jarvis" not in line:
+                continue
+            kind = ("helper" if "--restart-core" in line else "core" if ("--service" in line or "--web" in line)
+                    else "overlay" if "--overlay" in line else "dashboard")
+            out.append((p, kind))
+        except psutil.Error:
+            continue
+    return out
+
+
+def _newest_source_time():
+    """When the Jarvis code was last edited (the newest .py file, or page file of the dashboard)."""
+    newest = 0.0
+    for folder, pattern in ((ROOT / "jarvis", "*.py"), (ROOT / "jarvis" / "tools", "*.py"), (ROOT / "ui", "*.html"), (ROOT / "ui", "*.js"), (ROOT / "ui", "*.css")):
+        for f in folder.glob(pattern):
+            try:
+                newest = max(newest, f.stat().st_mtime)
+            except OSError:
+                pass
+    return newest
+
+
+def _restart_stale_core():
+    """If the background engine started before the code was last changed, it is running old code: stop it, so a new one starts."""
+    cores = [p for p, kind in _jarvis_procs() if kind == "core"]
+    if not cores:
+        return
+    try:
+        started = min(p.create_time() for p in cores)
+    except psutil.Error:
+        return
+    if _newest_source_time() <= started + 3:
+        return
+    log.info("the engine is older than the code: restarting it")
+    for p in cores:
+        try:
+            p.terminate()
+        except psutil.Error:
+            pass
+    end = time.time() + 20
+    while _core_running() and time.time() < end:
+        time.sleep(0.3)
+
+
 def _core_running():
     import win32api
     import win32event
@@ -1023,6 +1112,8 @@ def run_window(port):
         except Exception:
             pass
         return
+    if _core_running():
+        _restart_stale_core()   # opening Jarvis always picks up the newest code: no need to end it by hand
     if not _core_running():
         subprocess.Popen([_pythonw(), "-W", "ignore", "-m", "jarvis", "--service", "--port", str(port)], cwd=str(ROOT),
                          creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
@@ -1042,6 +1133,17 @@ def main():
 
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else int(settings.get("port") or 8765)
+    if "--restart-core" in sys.argv:   # started by "restart Jarvis": wait for the old engine to end, then start a fresh one
+        old = int(sys.argv[sys.argv.index("--restart-core") + 1])
+        end = time.time() + 30
+        while psutil.pid_exists(old) and time.time() < end:
+            time.sleep(0.3)
+        time.sleep(1.0)
+        subprocess.Popen([_pythonw(), "-W", "ignore", "-m", "jarvis", "--service", "--port", str(port)], cwd=str(ROOT),
+                         creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
+        if "--reopen" in sys.argv and _wait_for_server(port):
+            subprocess.Popen([_pythonw(), "-W", "ignore", "-m", "jarvis"], cwd=str(ROOT), creationflags=subprocess.CREATE_NO_WINDOW)
+        return
     if "--overlay" in sys.argv:
         i = sys.argv.index("--overlay")
         run_overlay(*(int(a) for a in sys.argv[i + 1:i + 5]))
