@@ -4,8 +4,11 @@ A personal AI assistant for Windows 11, in the spirit of Iron Man's Jarvis. Say 
 - run your laptop, play your music and read your email
 - control your Android phone
 - watch your school sources for assignments and deadlines
-- prepare finished presentations and notes
+- prepare finished presentations, notes and even code files (like a small game)
 - brief you when you come back
+- keep you focused with a strict **Focus mode** that blocks distracting apps and websites
+- answer your Discord friends for you, as your personal assistant, while you're busy
+- talk the way you like, from polite to playfully "toxic"
 
 A gold hologram orb animates as it speaks.
 
@@ -18,19 +21,23 @@ Jarvis runs in the background, starts with Windows and is reachable from your ph
 1. [Features](#features)
 2. [Requirements](#requirements)
 3. [Install (step by step)](#install-step-by-step)
-4. [Choose an AI model](#choose-an-ai-model)
-5. [Voice and wake word](#voice-and-wake-word)
-6. [Run in the background](#run-in-the-background)
-7. [Connect your accounts](#connect-your-accounts)
-8. [Your phone](#your-phone)
-9. [The background agent (school)](#the-background-agent-school)
-10. [Prepared work (presentations, documents, notes)](#prepared-work)
-11. [Briefings and the Today tab](#briefings-and-the-today-tab)
-12. [More features](#more-features)
-13. [Things you can say](#things-you-can-say)
-14. [Privacy and safety](#privacy-and-safety)
-15. [Troubleshooting](#troubleshooting)
-16. [Project layout and tests](#project-layout-and-tests)
+4. [Choose an AI model](#choose-an-ai-model) (including a free local model with Ollama)
+5. [Voice, wake word and press-and-talk](#voice-wake-word-and-press-and-talk)
+6. [Personality](#personality)
+7. [Run in the background](#run-in-the-background) (start with Windows, close and restart)
+8. [Connect your accounts](#connect-your-accounts) (Google, Microsoft, GitHub, **Discord**, Slack, Telegram, Notion, WhatsApp, smart home)
+9. [Discord: nicknames, your assistant and /jarvis](#discord-nicknames-your-assistant-and-jarvis)
+10. [Your phone](#your-phone)
+11. [The background agent (school)](#the-background-agent-school)
+12. [Prepared work (presentations, documents, notes)](#prepared-work)
+13. [Code files: "make me a game"](#code-files-make-me-a-game)
+14. [Focus mode (study / do not disturb)](#focus-mode-study--do-not-disturb)
+15. [Briefings and the Today tab](#briefings-and-the-today-tab)
+16. [More features](#more-features)
+17. [Things you can say](#things-you-can-say)
+18. [Privacy and safety](#privacy-and-safety)
+19. [Troubleshooting](#troubleshooting)
+20. [Project layout and tests](#project-layout-and-tests)
 
 ---
 
@@ -38,7 +45,11 @@ Jarvis runs in the background, starts with Windows and is reachable from your ph
 
 | Area | What Jarvis does |
 |---|---|
-| **Voice** | "Hey Jarvis" wake word (or Alexa, Hey Mycroft, Hey Rhasspy, or your own). Speech recognition on your PC. Natural British voice. Keep talking without repeating the wake word. Interrupt it any time. Starts speaking while the AI is still writing. |
+| **Voice** | "Hey Jarvis" wake word (or Alexa, Hey Mycroft, Hey Rhasspy, or your own), **or press-and-talk: hold a key of your choice and speak**. Speech recognition on your PC. Natural British voice. Keep talking without repeating the wake word. Interrupt it any time. Starts speaking while the AI is still writing. |
+| **Personality** | Choose how Jarvis talks: Jarvis (calm, dry wit), Normal, Helpful, Kind, Polite or Toxic (playful trash-talk with firm limits). It changes the tone, never what Jarvis can do. |
+| **Focus mode** | Study / do-not-disturb: pauses Windows notifications, closes blocked apps, keeps Chrome off blocked websites, and in strict mode asks you for a real reason (judged by the AI) before letting anything through. Block-list or allow-only. A passkey or a long puzzle is the only way out early. |
+| **Discord assistant** | Your own JARVIS bot answers friends as **your personal assistant**: it introduces itself, chats casually, says only what you allow, refuses secrets, and asks you (by voice and in the app) when it needs a decision. Friends can use `/jarvis` in any chat, even their DM with you. Friend **nicknames** let you say hard-to-pronounce Discord names. |
+| **Code files** | "Make me a racing game in HTML": Forge writes the files and saves them in *Documents\Jarvis Projects*, never overwriting and never running them. |
 | **AI** | Your choice of Claude, ChatGPT, Gemini, OpenRouter, BazaarLink and OrcaRouter (free models), Groq, Mistral, DeepSeek, Grok, or fully offline with Ollama / LM Studio. Shares a daily AI budget so free plans last, and switches to backup models when one runs out. |
 | **Windows** | Open, close, switch and arrange apps. Find files ("the presentation I was working on yesterday"). Press buttons in apps. Media keys, lock, restart and shut down with confirmation. Routines. Screen understanding ("explain this error"). Clipboard ("translate what I copied"). |
 | **Music, video, games** | Spotify desktop app (works with a free account): a song, Liked Songs, any song. YouTube and YouTube Music. Steam and Epic games. |
@@ -60,6 +71,8 @@ Jarvis runs in the background, starts with Windows and is reachable from your ph
 - **A microphone and speakers.**
 - **About 1.5 GB of free disk space** for the Python packages and speech models.
 - **Optional:** an Android phone, for the phone features.
+- **Optional, for a free private AI on your own PC:** [Ollama](https://ollama.com). A recent laptop with an NVIDIA graphics card (8 GB or more) runs a good model comfortably; see [Choose an AI model](#choose-an-ai-model).
+- **Optional, for the Discord features:** a free Discord account and your own Discord bot (set up step by step below).
 
 ---
 
@@ -92,6 +105,9 @@ Either:
 
 Common commands already work at this point, even with no AI.
 
+### Step 5: Updating later
+When you download a newer version (or edit the code), just **close the Jarvis window completely and open Jarvis again** from `Jarvis.bat` or the shortcut. Jarvis notices that its background engine is older than the code and restarts it by itself. You can also press **Settings → Phone and background → Restart Jarvis**. If something still looks old, end `pythonw.exe` in Task Manager and start Jarvis again.
+
 ---
 
 ## Choose an AI model
@@ -108,7 +124,23 @@ Go to **Settings → AI model**, pick a provider, paste its key, press **Save**.
 | Anthropic Claude | Paid per use | <https://console.anthropic.com> |
 | OpenAI ChatGPT | Paid per use | <https://platform.openai.com> |
 | DeepSeek, xAI Grok | Paid per use | their developer consoles |
-| Ollama / LM Studio | Free, offline, on your PC | <https://ollama.com>, then `ollama pull qwen2.5:3b` |
+| **Ollama** / LM Studio | **Free, private, offline, on your PC** | <https://ollama.com>. Full steps below. |
+
+### A free, private AI on your own PC with Ollama (step by step)
+Nothing you say leaves your computer, there are no keys and no limits.
+
+1. **Install Ollama** from <https://ollama.com/download> (or run `winget install Ollama.Ollama`). It runs quietly in the system tray.
+2. **Pick a model that fits your PC**, then download it once by opening Command Prompt and running `ollama pull <model>`:
+   | Your PC | Model to pull | Size |
+   |---|---|---|
+   | Older laptop, no graphics card, 8 to 16 GB RAM | `qwen2.5:3b` (or `qwen2.5:1.5b` if it's slow) | about 2 GB |
+   | NVIDIA graphics card with 6 to 8 GB | `qwen2.5:7b` (fast, good at using tools) | about 4.7 GB |
+   | NVIDIA graphics card with 8 GB or more, 16 GB RAM | `qwen3.5:9b` (smarter, a little slower) | about 6.6 GB |
+3. In Jarvis: **Settings → AI model → Ollama**, type the exact model name (for example `qwen2.5:7b`) in **Ollama model**, and press **Save**. Leave the URL as `http://127.0.0.1:11434`.
+4. **"Thinking" models (like qwen3.5)** reason before answering, which can take 20 seconds or more. Jarvis switches that off by default so replies take 2 to 3 seconds. (Advanced: set `ollama_think` to `true` in your settings file to turn it back on.)
+5. Say "Hey Jarvis, what's the capital of France?" to test. The first answer after a long pause takes a few extra seconds while the model loads into memory.
+
+Tips: close heavy programs if replies get slow (a 9B model uses about 6 GB of video memory and some RAM). If Jarvis goes silent on AI questions, Ollama may have stalled: right-click its tray icon, choose **Quit**, and start it again.
 
 **Backups:** under **Settings → AI model → Backups**, press **+ Add backup** as many times as you like. For each one, pick the service, paste its key and press **Save** (empty model = that service's usual one). The arrows change the order. When a model hits its limit, runs out of credit or its key stops working, Jarvis carries on with the next one and goes back once the first resets (free plans: midnight UTC). Every model gets the same conversation and memories, because Jarvis keeps those himself. If a request had already done something (sent a message, moved a file) when the limit hit, it isn't repeated: Jarvis switches and asks you to say it again.
 
@@ -120,7 +152,16 @@ Go to **Settings → AI model**, pick a provider, paste its key, press **Save**.
 
 ---
 
-## Voice and wake word
+## Voice, wake word and press-and-talk
+
+### Choose how you talk to Jarvis
+Settings → **Listening → How do you want to talk to Jarvis?**
+- **Wake word:** say "Hey Jarvis" (or another phrase, see below). Good when your hands are busy.
+- **Press and talk:** hold a key while you speak and let go when you're done, with no wake word at all. Good in noisy rooms, or if you don't want a microphone listening all the time.
+  1. Pick **Press and talk**.
+  2. Press **Change key**, then hold the key (or combination) you want and let go, for example `F8`, `Right Ctrl` or `Ctrl + Space`.
+  3. It works in any window. To change it later, press **Change key** again.
+  4. Enter, Backspace and Esc can't be used. The key still does its normal job in other programs, so pick one you rarely use. A recording stops at 30 seconds.
 
 **Voice** (Settings → Voice):
 - **Microsoft neural (default, free):** `en-GB-RyanNeural` is a deep, calm British voice.
@@ -147,13 +188,37 @@ Go to **Settings → AI model**, pick a provider, paste its key, press **Save**.
 
 ---
 
+## Personality
+
+Settings → **Personality → How should Jarvis behave?** takes effect immediately, with no restart.
+
+| Choice | How Jarvis talks |
+|---|---|
+| **Jarvis** (default) | Calm, capable, dry British wit. Ends replies with your honorific ("sir"). |
+| **Normal** | Plain and neutral. |
+| **Helpful** | Practical: the answer first, then the most useful next step. |
+| **Kind** | Warm and encouraging. |
+| **Polite** | Courteous and respectful (uses "sir"). |
+| **Toxic** | Playful, savage trash-talk like a brutal group chat ("ur desktop is my apartment now, deal with it dumas"). |
+
+- It changes **tone only**: facts, tools and safety rules never change. Toxic keeps firm limits: it roasts what you did or asked, never your body, family, identity or health, never uses slurs or anything cruel, and drops the jokes if you seem upset or the topic is serious.
+- Quick built-in replies ("what time is it", "open Notepad") keep their short fixed wording; the personality applies to AI answers.
+- "Sir" is only added in the **Jarvis** and **Polite** personalities. Change what it calls you under **Settings → You → Jarvis calls you**.
+- If a personality doesn't seem to apply, check **Settings → Personality** again, because a stale page can show the wrong choice; then reopen Jarvis.
+
+---
+
 ## Run in the background
 
 Settings → **Phone and background**:
 1. Tick **Start Jarvis in the background when I sign in to Windows**. This adds a shortcut to your own Startup folder; no admin rights are needed.
 2. Tick **Keep the laptop awake while it's plugged in** so background work and phone access keep going. On battery, normal sleep applies.
    > Closing the lid still sleeps the laptop. If you want Jarvis to keep working with the lid shut while charging, change that yourself: Control Panel → Power Options → *Choose what closing the lid does* → "Do nothing" when plugged in.
-3. To open the dashboard, use `Jarvis.bat`, or double-click the floating orb. To stop Jarvis completely, end `pythonw.exe` in Task Manager.
+3. To open the dashboard, use `Jarvis.bat`, or double-click the floating orb.
+4. **Close or restart Jarvis completely** (the background engine, the window and the orb):
+   - Say **"close yourself"** (also "quit Jarvis", "shut down Jarvis", even "kill urself" if you're annoyed) and it says goodbye and closes. Say **"restart yourself"** to restart it.
+   - Or use **Settings → Phone and background → Close Jarvis / Restart Jarvis**.
+   - Strict Focus mode refuses to close (see [Focus mode](#focus-mode-study--do-not-disturb)). If nothing else works, end `pythonw.exe` in Task Manager.
 
 ---
 
@@ -209,16 +274,19 @@ If classic Outlook is installed and signed in, you can tick **Classic Outlook** 
    - **Classic token** with `repo` and `notifications`, if you want "check my GitHub notifications". GitHub doesn't give fine-grained tokens access to notifications.
 2. Jarvis → **Connections → GitHub**: paste the token and press **Connect**.
 
-### Discord (your own bot)
-1. Go to <https://discord.com/developers/applications> → **New Application** → **Bot**.
-2. Press **Reset Token** and copy it. Turn on **Message Content Intent**.
-3. **OAuth2 → URL Generator**:
-   - Scope `bot`.
-   - Permissions *View Channels*, *Read Message History*, *Send Messages*.
-   - Open the link and invite the bot to your server. For a class server, ask its admin.
-4. Jarvis → **Connections → Discord**: paste the token, press **Connect**, and tick the channels Jarvis may read.
+### Discord (your own bot): the basics
+This makes the JARVIS bot, which everything in [the Discord section below](#discord-nicknames-your-assistant-and-jarvis) uses.
 
-The bot can't read your personal DMs.
+1. Go to <https://discord.com/developers/applications> (sign in) and press **New Application**. Name it **JARVIS**: that is the name your friends will see.
+2. In the left menu click **Bot**:
+   - Press **Reset Token**, confirm, and **copy the token** (you only see it once). Treat it like a password.
+   - Under **Authorization Flow**, turn **Public Bot ON** (so friends are allowed to add it) and **Requires OAuth2 Code Grant OFF** (if it's on, adding the app fails with "Integration requires code grant").
+   - Press **Save Changes**.
+   - Turn on **Message Content Intent** only if you want Jarvis to *read server channels aloud*. The friend assistant doesn't need it.
+3. **Invite the bot to a server** (optional, needed for reading channels or for friends who message the bot in a server): **OAuth2 → URL Generator**, tick scope `bot`, and permissions *View Channels*, *Read Message History*, *Send Messages*, then open the generated link and pick your server. For a class server, ask its admin.
+4. In Jarvis: **Connections → Discord**, paste the token, press **Connect**, and tick the channels Jarvis may read.
+
+The bot can read only channels it was invited to, and it **can't read your personal DMs**. Jarvis never uses your own Discord account or token (that would break Discord's rules).
 
 ### Slack (your own bot)
 1. Go to <https://api.slack.com/apps> → **Create New App → From scratch**.
@@ -258,6 +326,60 @@ Locks and alarms are never touched.
 - **Steam and Epic games:** found automatically.
 - **Weather:** Open-Meteo. Set your home city in Settings.
 - **Web search:** DuckDuckGo, with sources.
+
+---
+
+## Discord: nicknames, your assistant and /jarvis
+
+Do the [Discord basics](#discord-your-own-bot-the-basics) first (a bot token connected in **Connections → Discord**).
+
+### 1. Friends' nicknames (say names you can pronounce)
+Discord names like `xX_z0r0_Xx` are hard to say, so give each friend a nickname.
+1. **Connections → Discord → Friends' nicknames**.
+2. **Nickname you say:** for example `Zoro`.
+3. **Their Discord name, exactly:** their username (the part after the `@`) or their display name, copied exactly.
+4. **User ID (optional, makes matching exact):** in Discord turn on **Settings → Advanced → Developer Mode**, right-click the friend, and choose **Copy User ID**.
+5. Press **Add**.
+
+What you can then say:
+- **"Open my chat with Zoro on Discord"** opens that chat in the Discord app (using its Ctrl+K search).
+- **"Message Zoro on Discord: see you at 5"** opens the chat and **types** the message, but **you press Enter** to send it. Jarvis never presses Send for you in your own account.
+- When Jarvis reads a channel aloud, it calls people by their nicknames.
+
+### 2. The JARVIS assistant (answers your friends for you)
+The bot replies as **your personal assistant** (it never pretends to be you), using your own AI model.
+1. **Connections → Discord → Your JARVIS assistant on Discord**.
+2. **What I'm up to:** what it tells friends, for example "busy studying for tomorrow's math exam".
+3. **The only things it may say about me:** write facts in your own words (exam dates, subjects, what you're doing this week). It uses these to **answer on its own** ("is he free tomorrow?" → "he's tied up with exams all week"), and asks you only about things the facts don't cover. Anything not written here is never shared.
+4. **Who can talk to it:** *only friends saved under Friends' nicknames* (recommended), or anyone who messages the bot.
+5. Optional: **Only while focus mode is on**.
+6. Tick **Let my JARVIS bot answer friends**. The status line should say it's connected.
+
+What it does:
+- It introduces itself first ("Hi! This is JARVIS, <your name>'s personal assistant. He's busy studying…"), then chats in short, casual messages.
+- It refuses secrets and passwords, refuses to impersonate you, never agrees to plans, favours or payments for you, and is kind and tells you right away if a friend seems upset.
+- **When it needs you:** it tells your friend it'll check, then asks you **by voice and as a card in this section**. Answer by saying **"tell him yes, 8 works"** (or type it in the card). Jarvis passes your answer on in its own voice. Say **"I'll talk to Zoro myself"** and it stays quiet with that friend for 2 hours. Say **"stop answering on Discord"** to switch it off.
+- It won't spam: one waiting question per friend, a few seconds between replies, and 60 replies a day per friend.
+- With **Private mode** on, it only works with a local AI model (Ollama), because it reads your friends' messages.
+
+### 3. `/jarvis`: friends reach it from any chat, even their DM with you
+A bot can't see messages in your own DM, so friends **type `/jarvis`** and JARVIS answers right there, with no ban risk to you.
+
+**You (once), in the Discord developer portal:**
+1. Open your app → **Installation**.
+2. Under *Installation Contexts*, tick **User Install** (and keep **Guild Install** ticked).
+3. Under *Install Link*, choose **Discord Provided Link**. Under *Default Install Settings → User Install → Scopes*, keep `applications.commands`.
+4. Make sure **Bot → Public Bot** is on and **Requires OAuth2 Code Grant** is off (see the basics above).
+5. In Jarvis, switch the assistant on. Jarvis registers the `/jarvis` command by itself (it can take a few minutes to appear). Under the assistant settings it shows a **link for your friends**: press **Copy** and send it to them.
+
+**Each friend (once):** open the link and press **Authorize**. This adds the JARVIS app to their own account.
+
+**Each time they want to talk:**
+1. Open their DM with you.
+2. Type `/jarvis`, press Tab or Enter on the suggestion, click the `message` box, write their message and press Enter.
+3. JARVIS replies in that chat, visible to both of you.
+
+Notes: they type `/jarvis` for every message, because the bot only sees the command, not the rest of your chat. If you answer a question later than 15 minutes after they asked, Discord no longer lets the bot reply into that chat, so Jarvis keeps your answer and delivers it at their next `/jarvis`. Friends can remove the app any time: Discord → Settings → **Authorized Apps** → JARVIS → **Deauthorize**.
 
 ---
 
@@ -354,6 +476,48 @@ A presentation takes about 3 to 5 minutes and about 4 AI requests.
 
 ---
 
+## Code files: "make me a game"
+
+Forge can write real code files for you, not just documents.
+1. Say or type, for example: **"Create a basic racing game in HTML. Save it in a folder and tell me when you're done."** (other examples: "make me a simple to-do web page", "write a Python script that renames my photos").
+2. Wait while the AI writes the code. On a local model this takes about a minute; Jarvis says when it's done.
+3. Open **Documents\Jarvis Projects\<project name>** and **double-click the `.html` file** to play it in your browser.
+
+Safety: Jarvis only saves plain text and web files (`.html`, `.css`, `.js`, `.json`, `.txt`, `.md`, `.py`, `.svg`, `.csv`, `.xml`), at most 400 KB each, **never overwrites** an existing file (it adds `(2)`), and **never runs** the code. Read code before running anything you didn't write.
+
+---
+
+## Focus mode (study / do not disturb)
+
+Focus mode helps you stop getting distracted. It pauses notifications, closes distracting apps, keeps Chrome off distracting websites, and in strict mode makes you justify any exception.
+
+### Set it up (once)
+1. Open the **Focus** tab.
+2. **Set a passkey** (Passkey section, at least 6 characters). In strict mode this is how you end focus early, so make it something you won't type on impulse. Without one, the only way out is the long puzzle.
+3. Fill in your lists:
+   - **Block list:** apps (one name per line, for example `Instagram`, `CapCut`) and websites. To add a website, **paste its link** into "Paste a website link to block" and press **Add**: Jarvis keeps just the domain (`youtube.com`, `veck.io`). You can also pick a running app from the dropdown and press **Block it**.
+   - **Allow list:** the apps and websites that stay open in allow-only mode (defaults include Google Classroom, Docs, Drive, Google and Wikipedia). Add your own.
+4. Choose how it works:
+   - **Block only what's on my block list** (default): everything else stays available.
+   - **Block everything except what's on my allow list:** only your allow list stays open. Before it starts you'll see which running programs it will ask to close, so you can cancel.
+5. Decide the options: **Strict**, **Pause Windows notifications**, and **Let my JARVIS bot answer friends on Discord while it's on**.
+
+### Use it
+1. Set the minutes and press **Start focus mode**, or say **"start focus mode for 45 minutes"**.
+2. What happens: Windows notifications pause; blocked apps are asked to close (politely, so they can still ask you to save); if a blocked website opens in the browser window in front, Chrome is sent to a Jarvis page that asks why you need it.
+3. **If you really need something blocked** (strict): type or say exactly why, for example *"I need to use YouTube because my teacher set a physics lecture for tomorrow's homework."* Jarvis's AI judges the reason. A specific schoolwork reason gets a few minutes (up to 10); vague ones ("I'm bored", "a quick look", "for a break") are refused. You get **3 exceptions per session**, and after a "no" you wait a minute and a half before asking again.
+4. **To end early:** enter your **passkey**, or press **Show the puzzle instead** and type the whole 64-character code exactly (it's drawn as a picture, so it can't be pasted). In strict mode **"close yourself" is refused** too.
+5. When time runs out, Jarvis says so, restores your notifications and (if it switched it on) turns the Discord assistant off.
+
+Voice: "start focus mode", "start study mode for 2 hours", "how long is left?", "end focus mode", and "I need to use YouTube because …".
+
+### Good to know
+- Websites are checked in **Chrome, Edge, Brave, Vivaldi and Opera**, in the window that's in front. **Firefox isn't covered.**
+- It is **self-control, not a lock**: ending Jarvis in Task Manager stops the blocking. But the session is saved, so it **resumes** when Jarvis starts again, and changing the lists mid-session doesn't change the running session.
+- Tip: in Chrome, **⋮ → Cast, save and share → Install page as app** turns Google Classroom into its own window, which is easy to put on the allow list.
+
+---
+
 ## Briefings and the Today tab
 
 - **When you come back:** after 30+ minutes without keyboard or mouse, and when the laptop starts, Jarvis gives a short spoken briefing. It covers new messages and emails, new assignments, files it prepared, what's due, replies needed, approvals waiting, and today's calendar.
@@ -378,6 +542,8 @@ A presentation takes about 3 to 5 minutes and about 4 AI requests.
 | **Routines** | "When I say study mode, close Discord and play lo-fi on YouTube." |
 | **Memory** | "Remember that my maths teacher is Ms Rao", "what do you remember?" |
 | **Confirmations** | Settings → Confirmations: choose whether closing apps and sending messages asks first. |
+| **Close / restart** | "Close yourself", "restart yourself", or the buttons under Settings → Phone and background. |
+| **Creator credit** | Ask "who made you?" and Jarvis answers that it was created by Ishan. |
 
 ---
 
@@ -395,6 +561,11 @@ A presentation takes about 3 to 5 minutes and about 4 AI requests.
 | **Phone** | "Find my phone", "open WhatsApp on my phone", "who messaged me recently?", "call Sam on WhatsApp" |
 | **Laptop** (from the phone) | "Take a screenshot and show it to me", "what's running on my laptop", "restart my laptop" |
 | **Briefing** | "What did I miss?", "brief me" |
+| **Focus** | "Start focus mode for 45 minutes", "how long is left?", "end focus mode", "I need to use YouTube because my teacher set a physics lecture" |
+| **Discord** | "Open my chat with Zoro on Discord", "message Zoro on Discord: see you at 5", "tell him yes, 8 works" (answering your assistant), "I'll talk to Zoro myself", "stop answering on Discord" |
+| **Make files and code** | "Create a racing game in HTML and save it in a folder", "write a Python script that renames my photos" |
+| **Screen** | "What is this on my screen?", "explain this error" |
+| **Jarvis itself** | "Close yourself", "restart yourself" |
 | **Small talk** | "Hi", "who are you?", "tell me a joke" |
 
 ---
@@ -406,7 +577,10 @@ A presentation takes about 3 to 5 minutes and about 4 AI requests.
 - **Phone access:** the server listens only on your PC. Your phone reaches it through Tailscale, which covers only your own devices. Phones must be paired with a one-time code, and you can remove them at any time.
 - **Sends:** a message, email or post goes out only when your own words ask for it. If the AI decides to send something itself (for example after reading an email), you get an approval card. Instructions hidden inside emails or web pages are treated as data, never obeyed.
 - **Private mode** keeps personal data away from online AI. The school agent only sends items from your listed school senders.
-- **Never does:** unlock your phone, delete files, make purchases, create API keys, or use unofficial WhatsApp tools or self-bots.
+- **Never does:** unlock your phone, delete files, make purchases, create API keys, or use unofficial WhatsApp tools or self-bots. The Discord features only ever use **your own bot**, never your personal account or token, so they put your account at no risk.
+- **Discord assistant:** it only says what you wrote in "the only things it may say about me", never pretends to be you, refuses passwords and secrets, and asks you rather than guessing. Your friends' messages go only to your chosen AI model (and, with Private mode on, only to a local one).
+- **Focus mode:** it can close programs you listed (politely, so they can ask you to save) and redirect blocked websites; it never touches Windows itself, never reads page contents, and keeps your passkey only as a salted hash.
+- **Code files:** saved as plain text, never overwritten, never run.
 - **Activity log:** everything is recorded in the **Activity** tab.
 
 ---
@@ -426,6 +600,15 @@ A presentation takes about 3 to 5 minutes and about 4 AI requests.
 | **Slow speech recognition** | Settings → Listening → speech model `tiny.en` (faster) or `small.en` (more accurate). |
 | **Voice stopped working** | The free Microsoft voice occasionally fails. Jarvis falls back to the Windows voice by itself. |
 | **Smart App Control** | Jarvis doesn't need scikit-learn (setup removes it), so you can leave Smart App Control on. |
+| **Jarvis behaves like an old version after an update** | Close the Jarvis window **completely**, then open it from `Jarvis.bat`/the shortcut (that restarts the engine), or press Settings → Phone and background → **Restart Jarvis**. As a last resort, end `pythonw.exe` in Task Manager. |
+| **Jarvis stops answering AI questions (using Ollama)** | Ollama may have stalled or the PC is short of memory. Quit Ollama from its tray icon, start it again, and close heavy programs. |
+| **Discord: "Integration requires code grant"** | In the developer portal, **Bot → Requires OAuth2 Code Grant: OFF**, **Public Bot: ON**, then **Save Changes** and try the link again. |
+| **Discord: friend can't find or add the app** | **Bot → Public Bot** must be on; Installation → **User Install** ticked and **Install Link: Discord Provided Link**. Use the link Jarvis shows (Connections → Discord → Copy). |
+| **Discord: `/jarvis` doesn't appear for a friend** | They must have pressed **Authorize** on your link first. Wait a few minutes after you first switch the assistant on, then restart their Discord (Ctrl+R). |
+| **Discord assistant never replies** | Check that **Let my JARVIS bot answer friends** is ticked and the status says *connected*; that the friend is saved under Friends' nicknames with their **username** matching their account; and that they message the **bot** or use `/jarvis` (the bot can't see messages sent to your own account). With Private mode on you need Ollama. |
+| **Discord assistant asks you things your notes already answer** | Write the facts more plainly in "the only things it may say about me" (use dates and names), and restart Jarvis after updating. |
+| **Focus mode doesn't block a site** | Only the browser window **in front** is checked, in Chrome, Edge, Brave, Vivaldi or Opera (not Firefox). Add the exact domain to the list (paste the link). |
+| **Focus mode: can't end it** | Enter your passkey, or use the puzzle (type the whole code exactly). Ending Jarvis in Task Manager also stops it, and it resumes when Jarvis restarts. |
 
 More detail on every connection is in **[SETUP.md](SETUP.md)**.
 
@@ -443,10 +626,14 @@ jarvis/
   ai.py           background AI requests and the daily budget
   power.py        keep awake while plugged in
   autostart.py    start at sign-in
+  focus.py        focus (study / do-not-disturb) mode: app and website blocking, strict mode, passkey and puzzle
+  discord_assistant.py  the JARVIS bot: answers friends as your assistant, /jarvis command, asks you when needed
+  personality.py  the personalities (Jarvis, Normal, Helpful, Kind, Polite, Toxic)
+  hotkey.py       the global press-and-talk key
   team/           Jarvis's team: the agents (Jarvis, Scholar, Forge, Herald, Operator, Scout), their tools and permissions
   agent/          background agent: sources, triage, tasks, worker, research, briefing, file builders
-  tools/          one module per app or service (spotify, google, classroom, phone, github, …)
-ui/               dashboard, floating orb, phone app (service worker for offline)
+  tools/          one module per app or service (spotify, google, classroom, phone, github, discord, codefiles, …)
+ui/               dashboard, floating orb, phone app (service worker for offline), focus block page
 tests/            test suite
 ```
 
