@@ -4,6 +4,9 @@ The bot can read only the server channels it has been invited to and given acces
 read your personal DMs. Using your own user token (a "self-bot") breaks Discord's terms, so this
 module only ever uses a bot token.
 """
+import difflib
+import re
+
 import httpx
 
 from ..config import get_secret, settings
@@ -57,9 +60,91 @@ def _channel(name_or_id):
 def read_channel(name_or_id, limit=20):
     c = _channel(name_or_id)
     msgs = _get(f"/channels/{c['id']}/messages", limit=min(limit, 50))
-    rows = [{"author": m["author"].get("global_name") or m["author"]["username"], "time": m["timestamp"][:16],
+    rows = [{"author": nickname_for(m["author"]), "time": m["timestamp"][:16],
              "text": m.get("content") or "[embed/attachment]"} for m in reversed(msgs)]
     return {"channel": c["name"], "messages": rows}
+
+
+# ---- your friends' nicknames: their Discord names are hard to say, so you give each one a name you can speak
+def contacts():
+    """{"Zoro": {"name": "xX_z0r0_Xx", "id": ""}}: the nickname you say, the name Discord shows, and (optional) the user ID."""
+    book = settings.get("discord_contacts") or {}
+    return {k: ({"name": v, "id": ""} if isinstance(v, str) else dict(v)) for k, v in book.items()}
+
+
+def _norm(s):
+    return re.sub(r"[\s_.\-]+", "", str(s or "").lower())
+
+
+def contact_nick(author):
+    """The saved nickname of a Discord author ({id, username, global_name}), matched by user ID or by name, else None."""
+    for nick, c in contacts().items():
+        if (c.get("id") and str(c["id"]) == str(author.get("id"))) or (c.get("name") and _norm(c["name"]) in
+                                                                      (_norm(author.get("username")), _norm(author.get("global_name")))):
+            return nick
+    return None
+
+
+def nickname_for(author):
+    """The spoken nickname for a Discord author, else the name Discord shows."""
+    return contact_nick(author) or author.get("global_name") or author.get("username") or "someone"
+
+
+def find_contact(text):
+    """(nickname, contact) for something you said ('zoro', 'my friend zoro'), else (None, None)."""
+    book = contacts()
+    key = re.sub(r"^(?:my )?(?:friend |bro |mate )?", "", str(text or "").lower().strip())
+    lowered = {k.lower(): k for k in book}
+    if key in lowered:
+        return lowered[key], book[lowered[key]]
+    close = difflib.get_close_matches(key, list(lowered), n=1, cutoff=0.75)
+    return (lowered[close[0]], book[lowered[close[0]]]) if close else (None, None)
+
+
+def save_contact(nick, name, user_id=""):
+    nick, name = (nick or "").strip(), (name or "").strip()
+    if not nick or not name:
+        raise ValueError("Give a nickname you can say, and the name Discord shows for them.")
+    uid = re.sub(r"\D", "", user_id or "")
+    book = contacts()
+    book[nick] = {"name": name, "id": uid}
+    settings.update({"discord_contacts": book})
+    return book
+
+
+def remove_contact(nick):
+    book = contacts()
+    book.pop(nick, None)
+    settings.update({"discord_contacts": book})
+    return book
+
+
+def open_chat(nick, draft=None):
+    """Open your chat with a saved friend in the Discord app (its quick switcher, Ctrl+K) and, if given, type a message into the box
+    WITHOUT sending it: you read it and press Enter. Discord decides who the top search result is, so check the name at the top."""
+    import time
+    from . import windows as win
+    from .. import focus
+    nick, c = find_contact(nick)
+    if not c:
+        return None
+    hits = win.find_windows("discord")
+    if hits:
+        win.switch_to("discord")
+    else:
+        win.open_app("discord")
+        time.sleep(5)
+    time.sleep(0.8)
+    focus.press(0x4B, ctrl=True)           # Ctrl+K: Discord's quick switcher
+    time.sleep(0.6)
+    focus.type_text(c["name"])
+    time.sleep(1.2)
+    focus.press(0x0D)                      # Enter: the top result
+    if draft:
+        time.sleep(1.0)
+        focus.type_text(draft)
+        return f"I typed your message to {nick} in Discord. Check the name at the top, then press Enter to send it."
+    return f"Opened your chat with {nick} in Discord."
 
 
 def selected_channels():

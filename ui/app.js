@@ -717,12 +717,126 @@ function renderRoutines(book) {
   }
 }
 
+// ------------------------------------------------------------ focus mode (study / do not disturb)
+let focusTimer = null;
+const fmtLeft = (s) => `${Math.floor(s / 3600) ? Math.floor(s / 3600) + "h " : ""}${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+
+function renderFocus(st, fillFields) {
+  $("#focus-state").textContent = st.active
+    ? `On: ${st.mode === "allow" ? "only your allow list is open" : "your block list is closed"}${st.strict ? ", strict" : ""}.`
+    : "Off.";
+  $("#focus-off").classList.toggle("hidden", st.active);
+  $("#focus-on").classList.toggle("hidden", !st.active);
+  if (st.active) {
+    $("#focus-left").textContent = fmtLeft(st.seconds_left);
+    $("#focus-count").textContent = `${st.blocked.apps} apps, ${st.blocked.sites} sites`;
+    $("#focus-exc").textContent = st.approvals_left;
+  }
+  if (fillFields) {
+    $("#focus-minutes").value = st.minutes || 45;
+    $("#focus-mode").value = st.mode;
+    $("#focus-strict").checked = st.strict;
+    $("#focus-toasts").checked = st.pause_notifications;
+    for (const k of ["block_apps", "block_sites", "allow_apps", "allow_sites"]) $("#fl-" + k).value = (st.lists[k] || []).join("\n");
+    $("#focus-pk-state").textContent = st.has_passkey ? "A passkey is set." : "No passkey yet: in strict mode the long puzzle is the only way out. Set one below.";
+    $("#pk-old-row").classList.toggle("hidden", !st.has_passkey);
+  }
+}
+
+async function loadFocus(fillFields = true) {
+  try { renderFocus(await api.focus_status(), fillFields); } catch (e) { $("#focus-state").textContent = "Couldn't load: " + e.message; }
+}
+
+function drawPuzzle(code) {
+  // 64 characters in 4 short lines (4 groups each), so the whole code fits even in a narrow window
+  const c = $("#focus-canvas"), g = c.getContext("2d"), parts = code.split("-"), perLine = 4;
+  c.width = 300; c.height = 20 + Math.ceil(parts.length / perLine) * 32; c.style.maxWidth = "100%";
+  g.clearRect(0, 0, c.width, c.height); g.fillStyle = "#0b0803"; g.fillRect(0, 0, c.width, c.height);
+  for (let row = 0; row * perLine < parts.length; row++) {
+    const line = parts.slice(row * perLine, row * perLine + perLine).join("-");
+    let x = 14;
+    for (const ch of line) {
+      g.save(); g.translate(x, 30 + row * 32 + (Math.random() * 5 - 2.5)); g.rotate((Math.random() - 0.5) * 0.25);
+      g.font = "700 20px Consolas, monospace"; g.fillStyle = `hsl(${35 + Math.random() * 20}, 90%, ${70 + Math.random() * 12}%)`; g.fillText(ch, 0, 0); g.restore();
+      x += 14.5;
+    }
+  }
+  g.strokeStyle = "rgba(255,181,71,.25)";
+  for (let i = 0; i < 7; i++) { g.beginPath(); g.moveTo(Math.random() * c.width, 0); g.lineTo(Math.random() * c.width, c.height); g.stroke(); }
+}
+
+function setupFocus() {
+  if (!$("#focus-start")) return;
+  const saveLists = async () => {
+    await api.focus_save_lists({ block_apps: $("#fl-block_apps").value, block_sites: $("#fl-block_sites").value,
+                                 allow_apps: $("#fl-allow_apps").value, allow_sites: $("#fl-allow_sites").value });
+    loadFocus(true);
+  };
+  ["block_apps", "block_sites", "allow_apps", "allow_sites"].forEach((k) => $("#fl-" + k).addEventListener("change", saveLists));
+  for (const which of ["block", "allow"]) {
+    $("#fa-" + which + "-btn").onclick = async () => {
+      const r = await api.focus_add("site", $("#fa-" + which).value, which);
+      if (r.ok) { $("#fa-" + which).value = ""; loadFocus(true); } else toast(r.error);
+    };
+  }
+  const addApp = (which) => async () => {
+    const v = $("#fa-app").value; if (!v) return;
+    const r = await api.focus_add("app", v, which); if (r.ok) loadFocus(true); else toast(r.error);
+  };
+  $("#fa-app-block").onclick = addApp("block"); $("#fa-app-allow").onclick = addApp("allow");
+  api.running_apps().then((apps) => {
+    const sel = $("#fa-app");
+    (apps || []).filter((a) => !["pythonw", "python", "explorer"].includes(a.app)).forEach((a) => {
+      const o = document.createElement("option"); o.value = a.app; o.textContent = `${a.app}  (${a.title})`; sel.appendChild(o);
+    });
+  }).catch(() => {});
+
+  $("#focus-start").onclick = async () => {
+    const mode = $("#focus-mode").value, minutes = parseInt($("#focus-minutes").value, 10) || 45;
+    await api.save_settings({ focus_pause_notifications: $("#focus-toasts").checked });
+    if (mode === "allow") {
+      const names = await api.focus_preview("allow");
+      if (names.length && !confirm("Starting this will ask these programs to close: " + names.join(", ") + ".\nThey can still ask you to save first. Continue?")) return;
+    }
+    const r = await api.focus_start(minutes, mode, $("#focus-strict").checked);
+    if (!r.ok) toast(r.error); else toast("Focus mode is on. You've got this.");
+    loadFocus(false);
+  };
+  $("#focus-ask").onclick = async () => {
+    $("#focus-verdict").textContent = "Thinking…";
+    const r = await api.focus_request($("#focus-want").value, $("#focus-why").value);
+    $("#focus-verdict").textContent = r.reply || (r.ok ? "Approved." : "No.");
+    loadFocus(false);
+  };
+  $("#focus-puzzle").onclick = async () => { drawPuzzle(await api.focus_puzzle()); $("#focus-puzzle-box").classList.remove("hidden"); };
+  $("#focus-end").onclick = async () => {
+    const answer = $("#focus-code").value.trim() || $("#focus-pass").value;
+    const r = await api.focus_end(answer);
+    if (r.ok) { toast("Focus mode ended."); $("#focus-pass").value = $("#focus-code").value = ""; $("#focus-puzzle-box").classList.add("hidden"); }
+    else toast(r.error);
+    loadFocus(false);
+  };
+  $("#pk-save").onclick = async () => {
+    const r = await api.focus_set_passkey($("#pk-new").value, $("#pk-old").value || null);
+    $("#pk-msg").textContent = r.ok ? "Saved." : r.error;
+    if (r.ok) { $("#pk-new").value = $("#pk-old").value = ""; loadFocus(true); }
+  };
+}
+
+function focusTab(on) {
+  clearInterval(focusTimer); focusTimer = null;
+  if (on) { loadFocus(true); focusTimer = setInterval(() => loadFocus(false), 2000); }
+}
+
 // ------------------------------------------------------------ UI wiring
 function wire() {
+  setupFocus();
+  setupDca();
   $$("[data-tab]").forEach((b) => b.addEventListener("click", () => {
     const tab = b.dataset.tab;
     $$(".tabs button").forEach((x) => x.classList.toggle("active", x.dataset.tab === tab));
     $$(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + tab));
+    focusTab(tab === "focus");
     if (tab === "activity") loadActivity();
     if (tab === "tasks") loadAgent();
     if (tab === "today") loadToday();
@@ -858,12 +972,70 @@ function wire() {
     $("#wake-status").textContent = r.ok ? `Now listening for "${r.phrase}".` : "Error: " + r.error;
     if (r.ok) refreshIntegrations();
   };
+  $("#dc-add").onclick = async () => {
+    const r = await api.discord_save_contact($("#dc-nick").value, $("#dc-name").value, $("#dc-id").value);
+    if (!r.ok) { toast(r.error); return; }
+    $("#dc-nick").value = $("#dc-name").value = $("#dc-id").value = "";
+    renderDiscordContacts(r.contacts);
+  };
   $("#wa-add").onclick = async () => {
     const r = await api.whatsapp_save_contact($("#wa-name").value, $("#wa-phone").value);
     if (!r.ok) { toast(r.error); return; }
     $("#wa-name").value = ""; $("#wa-phone").value = "";
     renderContacts(r.contacts);
   };
+}
+
+// ---- the Discord assistant (JARVIS bot answering friends)
+let dcaTimer = null;
+function renderDca(st, fill) {
+  if (!$("#dca-on")) return;
+  if (fill) {
+    $("#dca-on").checked = st.enabled; $("#dca-scope").value = st.scope; $("#dca-focus").checked = st.only_focus;
+    $("#dca-state").value = st.status || ""; $("#dca-facts").value = st.facts || "";
+  }
+  if (st.install_link && $("#dca-link").value !== st.install_link) $("#dca-link").value = st.install_link;
+  $("#dca-status").textContent = !st.has_token ? "Add your bot token above first."
+    : st.enabled ? (st.connected
+        ? "On and connected to Discord. " + (st.command_ready ? "The /jarvis command is registered (it can take a few minutes to show up). " : "")
+        + "Friends reach it with /jarvis (after adding the app with the link below), or by messaging the JARVIS bot. Messages to your own account are not visible to it."
+        : st.error ? "Not connected: " + st.error : "Connecting…")
+      : "Off. Tick the box above to turn it on (or start focus mode, which can turn it on for you).";
+  const box = $("#dca-pending"); box.innerHTML = "";
+  for (const p of st.pending || []) {
+    const d = document.createElement("div"); d.className = "group";
+    const q = document.createElement("p"); q.textContent = `${p.friend} asked: ${p.question}`; d.appendChild(q);
+    const inp = document.createElement("input"); inp.placeholder = "Your answer (or say: tell him …)"; d.appendChild(inp);
+    const send = document.createElement("button"); send.className = "small"; send.textContent = "Send answer";
+    send.onclick = async () => { const r = await api.dc_assistant_answer(p.id, inp.value); toast(r.message); renderDca(r, false); };
+    d.appendChild(send);
+    const mine = document.createElement("button"); mine.className = "small ghost"; mine.textContent = "I'll talk to them myself";
+    mine.onclick = async () => { const r = await api.dc_assistant_handover(p.friend); toast(r.message); renderDca(r, false); };
+    d.appendChild(mine); box.appendChild(d);
+  }
+}
+async function loadDca(fill = true) { try { renderDca(await api.dc_assistant_status(), fill); } catch (e) { /* not available yet */ } }
+function setupDca() {
+  if (!$("#dca-on")) return;
+  $("#dca-on").onchange = async (e) => renderDca(await api.dc_assistant_toggle(e.target.checked), false);
+  $("#dca-copy").onclick = async () => {
+    const link = $("#dca-link").value; if (!link) { toast("Add your bot token first."); return; }
+    try { await navigator.clipboard.writeText(link); toast("Link copied. Send it to your friend."); } catch { $("#dca-link").select(); toast("Press Ctrl+C to copy the selected link."); }
+  };
+  const save = async () => renderDca(await api.dc_assistant_save($("#dca-scope").value, $("#dca-focus").checked, $("#dca-state").value, $("#dca-facts").value), false);
+  ["#dca-scope", "#dca-focus", "#dca-state", "#dca-facts"].forEach((s) => $(s).addEventListener("change", save));
+  loadDca(true); clearInterval(dcaTimer); dcaTimer = setInterval(() => loadDca(false), 4000);
+}
+
+function renderDiscordContacts(book) {
+  const ul = $("#dc-contacts"); if (!ul) return; ul.innerHTML = "";
+  for (const [nick, c] of Object.entries(book || {})) {
+    const li = document.createElement("li");
+    li.textContent = `${nick} · ${c.name}${c.id ? " · ID " + c.id : ""}`;
+    const b = document.createElement("button"); b.className = "small ghost"; b.textContent = "Remove";
+    b.onclick = async () => renderDiscordContacts(await api.discord_remove_contact(nick));
+    li.appendChild(b); ul.appendChild(li);
+  }
 }
 
 function renderContacts(book) {
@@ -944,6 +1116,7 @@ window.addEventListener("pywebviewready", async () => {
   init.pending.forEach(showApproval);
   renderMemories(init.memories);
   renderContacts(await api.whatsapp_contacts());
+  renderDiscordContacts(await api.discord_contacts());
   renderRoutines(await api.routines());
   refreshChips(init.secrets); refreshIntegrations(init.integrations);
   loadToday();

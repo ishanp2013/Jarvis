@@ -19,6 +19,8 @@ from .agent.core import Agent
 from .agent.worker import Worker
 from .brain import Brain
 from .config import secret_status, settings
+from .discord_assistant import Assistant as DiscordAssistant
+from .focus import Focus, clean_list, domain_of
 from . import hotkey
 from .listener import Listener
 from .storage import Store, setup_logging
@@ -55,6 +57,14 @@ class Jarvis:
         self.speaker = speech.Speaker(self._on_speaking, lambda m: self.emit("warning", {"text": m}),
                                       lambda v: self.emit("voice_level", {"rms": round(v, 3)}))
         self.brain = Brain(self.store, self.emit, self.speak, lambda: self.listener)
+        self.focus = Focus(judge=lambda system, prompt: ai.complete(system, prompt, kind="chat", max_tokens=200),
+                           say=lambda text: self.speak(text), notify=self.notify)
+        self.brain.focus = self.focus
+        self.dc_assistant = DiscordAssistant(notify=self.notify, log_event=lambda text: self.store.log("discord", text))
+        self.dc_assistant.focus = self.focus
+        self.brain.dc_assistant = self.dc_assistant
+        self.focus.on_start = self._focus_started
+        self.focus.on_finish = self._focus_finished
         self.brain.set_game_mode = lambda on: self.set_game_mode(on)
         self.brain.quit_app = lambda restart=False: self.quit_app(restart)
         self.worker = Worker(self.store, self.notify)
@@ -93,7 +103,7 @@ class Jarvis:
         self.store.log("notify", text)
         if not important:
             return
-        if not self.game_mode and _user_present() and not _quiet_hours() and self.state == "idle":
+        if not self.game_mode and not self.focus.active and _user_present() and not _quiet_hours() and self.state == "idle":
             self.emit("state", {"state": "speaking"})
             self.speaker.say(self.brain._address(text))
         try:  # also on the phone, through KDE Connect, when it's reachable
@@ -101,6 +111,23 @@ class Jarvis:
                 phone.ping("Jarvis: " + text)
         except Exception:
             pass
+
+    # ---------- focus mode and the Discord assistant go together
+    def _focus_started(self):
+        """Focus mode switches the JARVIS bot on (if you asked for that and it isn't already on); it is switched off again afterwards."""
+        if not settings.get("focus_discord_assistant", True) or settings.get("discord_assistant_enabled"):
+            return
+        if not config.get_secret("discord_bot_token"):
+            return
+        settings.update({"discord_assistant_enabled": True, "discord_assistant_auto": True})
+        self.dc_assistant.start()
+        self.store.log("discord", "Discord assistant switched on by focus mode")
+
+    def _focus_finished(self):
+        if settings.get("discord_assistant_auto"):
+            settings.update({"discord_assistant_enabled": False, "discord_assistant_auto": False})
+            self.dc_assistant.stop()
+            self.store.log("discord", "Discord assistant switched off: focus mode is over")
 
     # ---------- the welcome-back briefing
     def briefing(self, since=None):
@@ -124,7 +151,7 @@ class Jarvis:
         self.store.log("briefing", f"Briefing ({reason}): {b['spoken'][:300]}")
         if reason != "asked" and b["empty"]:
             return b  # came back to nothing new: show it, but don't talk
-        if speak and settings.get("briefing_speak", True) and not self.game_mode and not _quiet_hours():
+        if speak and settings.get("briefing_speak", True) and not self.game_mode and not self.focus.active and not _quiet_hours():
             self.emit("state", {"state": "speaking"})
             self.speaker.say(self.brain._address(b["spoken"]))
         return b
@@ -226,6 +253,8 @@ class Jarvis:
     def quit_app(self, restart=False):
         """Say a short goodbye in the current personality, then close Jarvis completely (or restart it). Returns what to say."""
         mode = settings.get("personality")
+        if self.focus.active and self.focus.session.get("strict"):   # closing Jarvis would be an easy way out of strict focus mode
+            return "Strict focus mode is on, so I won't close. Finish your session, or end it with your passkey."
         threading.Thread(target=self._shutdown, args=(restart,), daemon=True, name="shutdown").start()
         return personality.restarting(mode) if restart else personality.goodbye(mode)
 
@@ -284,6 +313,10 @@ class Jarvis:
             self.show_overlay(True)
         self.awake = power.KeepAwake(lambda on: self.store.log(
             "power", "Keeping the laptop awake while plugged in" if on else "Normal sleep allowed (on battery or setting off)"))
+        if settings.get("discord_assistant_enabled") and (not settings.get("discord_assistant_auto") or self.focus.active):
+            threading.Timer(4.0, self.dc_assistant.start).start()   # reconnect the Discord assistant if it was on
+        elif settings.get("discord_assistant_auto"):                 # focus mode ended while Jarvis was closed
+            settings.update({"discord_assistant_enabled": False, "discord_assistant_auto": False})
         self.agent.start()
         self.worker.start()
         threading.Thread(target=self._watch_presence, daemon=True, name="presence").start()
@@ -731,6 +764,67 @@ class Api:
                 pass
         return out
 
+    # ---------- focus mode (study / do not disturb)
+    def focus_status(self):
+        """Is focus mode on, how long is left, and the four lists."""
+        st = self._j.focus.status()
+        st["lists"] = {k: clean_list(settings.get(f"focus_{k}")) for k in ("block_apps", "block_sites", "allow_apps", "allow_sites")}
+        st["minutes"] = settings.get("focus_minutes")
+        st["pause_notifications"] = bool(settings.get("focus_pause_notifications", True))
+        return st
+
+    def focus_preview(self, mode=None):
+        """The running programs that starting focus mode would close."""
+        return self._j.focus.preview(mode)
+
+    def focus_start(self, minutes=None, mode=None, strict=None):
+        r = self._j.focus.start(minutes, mode, strict)
+        if r.get("ok"):
+            self._j.store.log("focus", f"Focus mode on: {r['mode']}, {minutes or settings.get('focus_minutes')} min, strict={r['strict']}")
+        return r
+
+    def focus_end(self, answer=None):
+        r = self._j.focus.end(answer)
+        self._j.store.log("focus", "Focus mode ended early" if r.get("ok") else "Tried to end focus mode: wrong answer")
+        return r
+
+    def focus_puzzle(self):
+        """A new long code for the strict-mode puzzle."""
+        return self._j.focus.new_puzzle()
+
+    def focus_set_passkey(self, new, old=None):
+        return self._j.focus.set_passkey(new, old)
+
+    def focus_request(self, target, reason):
+        """'Why do you need it?': the AI judges the reason and may grant a few minutes."""
+        r = self._j.focus.request_access(target, reason)
+        self._j.store.log("focus", f"Asked for {str(target)[:60]}: {'approved' if r.get('ok') else 'refused'}")
+        return r
+
+    def focus_save_lists(self, lists):
+        """lists: {block_apps, block_sites, allow_apps, allow_sites}, each a list or text with one item per line. Sites may be pasted URLs."""
+        values = {}
+        for k in ("block_apps", "block_sites", "allow_apps", "allow_sites"):
+            if k in (lists or {}):
+                items = clean_list(lists[k])
+                values[f"focus_{k}"] = [domain_of(i) for i in items] if k.endswith("sites") else items
+        settings.update(values)
+        return self.focus_status()
+
+    def focus_add(self, kind, value, which="block"):
+        """Add one site (a pasted URL is fine) or one app to the block or allow list."""
+        key = f"focus_{which}_{'sites' if kind == 'site' else 'apps'}"
+        if key not in settings._data and key not in config.DEFAULTS:
+            return {"ok": False, "error": "unknown list"}
+        item = domain_of(value) if kind == "site" else str(value or "").strip().lower()
+        if not item:
+            return {"ok": False, "error": "Nothing to add."}
+        items = clean_list(settings.get(key))
+        if item not in items:
+            items.append(item)
+        settings.update({key: items})
+        return {"ok": True, **self.focus_status()}
+
     def quit_jarvis(self):
         """Close Jarvis completely (the engine, this window, the orb)."""
         return self._j.quit_app(False)
@@ -771,6 +865,7 @@ class Api:
         return self._j.brain.reject(pid)
 
     def save_settings(self, values):
+        values = {k: v for k, v in values.items() if k not in ("focus_passkey", "focus_session")}   # these only change through the focus methods
         settings.update(values)
         self._j.store.log("settings", "Updated: " + ", ".join(sorted(values)))
         return settings.public()
@@ -902,6 +997,57 @@ class Api:
         settings.update({"discord_enabled": False, "discord_channels": []})
         self._j.store.log("integration", "Discord disconnected")
         return self.integrations()
+
+    # ---------- the Discord assistant (the JARVIS bot answering friends)
+    def dc_assistant_status(self):
+        st = self._j.dc_assistant.status()
+        st.update({"scope": settings.get("discord_assistant_scope", "contacts"), "only_focus": bool(settings.get("discord_assistant_only_focus")),
+                   "status": settings.get("discord_assistant_status"), "facts": settings.get("discord_assistant_facts"),
+                   "has_token": bool(config.get_secret("discord_bot_token"))})
+        return st
+
+    def dc_assistant_toggle(self, on):
+        settings.update({"discord_assistant_enabled": bool(on)})
+        a = self._j.dc_assistant
+        if on:
+            a.start()
+        else:
+            a.stop()
+        self._j.store.log("settings", f"Discord assistant {'on' if on else 'off'}")
+        return self.dc_assistant_status()
+
+    def dc_assistant_save(self, scope=None, only_focus=None, status=None, facts=None):
+        values = {}
+        if scope in ("contacts", "everyone"):
+            values["discord_assistant_scope"] = scope
+        if only_focus is not None:
+            values["discord_assistant_only_focus"] = bool(only_focus)
+        if status is not None:
+            values["discord_assistant_status"] = str(status).strip()[:120] or "busy"
+        if facts is not None:
+            values["discord_assistant_facts"] = str(facts).strip()[:600]
+        settings.update(values)
+        return self.dc_assistant_status()
+
+    def dc_assistant_answer(self, pid, text):
+        ok, msg = self._j.dc_assistant.answer(text, pid=int(pid))
+        return {"ok": ok, "message": msg, **self.dc_assistant_status()}
+
+    def dc_assistant_handover(self, friend=None):
+        n = self._j.dc_assistant.hand_over(friend)
+        return {"ok": True, "message": f"I'll stay quiet with {n} {'person' if n == 1 else 'people'} for 2 hours.", **self.dc_assistant_status()}
+
+    def discord_contacts(self):
+        return discord.contacts()
+
+    def discord_save_contact(self, nick, name, user_id=""):
+        try:
+            return {"ok": True, "contacts": discord.save_contact(nick, name, user_id)}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    def discord_remove_contact(self, nick):
+        return discord.remove_contact(nick)
 
     def whatsapp_contacts(self):
         return whatsapp.contacts()
@@ -1164,6 +1310,7 @@ def main():
     j = Jarvis()
     j.api = Api(j)
     j.port = port
+    j.focus.port = port
     from . import web
     web.serve(j, j.api, UI.parent, port, open_browser="--web" in sys.argv and "--no-browser" not in sys.argv)
     j.show_overlay(False)

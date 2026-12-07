@@ -226,6 +226,13 @@ def t_dpost(channel, text):
     return discord.send(channel, text)
 
 
+@tool("discord_open_chat", "Open the user's Discord chat with a saved friend (by the nickname the user gave them) and, if a message is given, type it "
+      "into the box without sending it: the user checks it and presses Enter. Use for 'message Zoro on Discord ...' or 'open my chat with Zoro'.",
+      {"friend": ("string", "the friend's nickname"), "message": ("string", "optional message to type")}, ["friend"])
+def t_discord_open_chat(friend, message=None):
+    return discord.open_chat(friend, message) or f"{friend} isn't in your Discord contacts. Add them under Connections, Discord."
+
+
 @tool("whatsapp_send", "Send a WhatsApp message to a saved contact through the WhatsApp desktop app",
       {"name": ("string", "contact name"), "text": ("string", "message")}, ["name", "text"], approval="button")
 def t_whatsapp_send(name, text):
@@ -585,6 +592,18 @@ _SELF = r"(?:yourself|your ?self|urself|ur ?self|jarvis|the assistant|the jarvis
 _TAIL = r"(?:[, ]+(?:you|u|already|now|right now|please|just|dumbass|dumas|idiot|stupid|useless|bro|bruh|man|mate)\b[\w ]{0,20})?"
 QUIT_RE = re.compile(rf"^(?:(?:hey |ok |okay |just |please |can you |could you |go and |go |i said |i want you to |you should )*)"
                      rf"(?:close|quit|exit|shut ?down|shut ?off|turn off|switch off|kill|terminate|end|stop)\s+{_SELF}{_TAIL}$")
+# Discord chats with friends saved under a nickname (matched against the original text so the message keeps its capitals)
+DISCORD_OPEN_RE = re.compile(r"^(?:open|go to|show) (?:my )?(?:chat|dm|dms|conversation|messages?) with (.+?) (?:on|in) discord$", re.I)
+DISCORD_MSG_RE = re.compile(r"^(?:message|dm|text|tell|send) (.+?) (?:a (?:message|dm|text) )?(?:on|in) discord(?: saying| that| to say|:)? (.+)$", re.I)
+DISCORD_MSG2_RE = re.compile(r"^(?:message|dm|text|tell) (.+?) (?:saying|that|to say) (.+?) (?:on|in) discord$", re.I)
+# Focus (study / do-not-disturb) mode
+_FOCUS = r"(?:focus|study|do not disturb|dnd|concentration)(?: mode)?"
+FOCUS_START_RE = re.compile(rf"^(?:please |ok |okay |hey )*(?:start|begin|turn on|enable|activate|switch on|enter|go into|put me in)(?: the)? {_FOCUS}"
+                            r"(?: for (\d{1,3}) ?(minutes?|mins?|hours?|hrs?))?$|^(?:focus|study|do not disturb|dnd) mode on$|^(?:i want to|let me|time to) (?:focus|study)$")
+FOCUS_END_RE = re.compile(rf"^(?:please |ok |okay )*(?:end|stop|turn off|disable|exit|leave|quit|cancel|switch off)(?: the)? {_FOCUS}$|^i'?m done (?:studying|focusing)$")
+FOCUS_LEFT_RE = re.compile(r"^how (?:long|much time) (?:is |do i have |have i got )?left(?: in (?:focus|study)(?: mode)?| of focus)?$")
+FOCUS_ASK_RE = re.compile(r"^(?:i need|i have to|i must|let me|can i|could i|please let me|allow me|i want)(?: to)?(?: (?:use|open|watch|visit|go (?:on|to)|access|check|have))?"
+                          r" (.+?) (?:because|since|for|so i can|so that i can|to) (.{8,})$")
 RESTART_RE = re.compile(rf"^(?:(?:hey |ok |okay |just |please |can you |could you )*)(?:restart|reboot|relaunch|reload)\s+{_SELF}{_TAIL}$")
 
 # ------------------------------------------------------------------ brain
@@ -625,6 +644,8 @@ class Brain:
         self.source = "text"        # where the current request came from: voice, text (dashboard) or phone
         self.set_game_mode = None   # set by the app: callable(on: bool) -> str
         self.quit_app = None        # set by the app: callable(restart: bool) -> str, closes or restarts Jarvis itself
+        self.focus = None           # set by the app: the focus (study / do not disturb) mode
+        self.dc_assistant = None    # set by the app: the Discord assistant (the JARVIS bot answering friends)
         self.agent = None           # set by the app: the background agent (task list, checks)
         self.worker = None          # set by the app: prepares presentations, documents and notes
         self.briefing_fn = None     # set by the app: the welcome-back briefing, as text
@@ -828,6 +849,67 @@ class Brain:
             self._in_routine = False
 
     # ---------------- offline router
+    def _dc_assistant_command(self, text):
+        """Answering the Discord assistant by voice: 'tell him yes, he can come', 'tell Zoro it's fine', 'I'll talk to Zoro myself',
+        'stop answering on Discord'. Returns what to say, or None."""
+        a = self.dc_assistant
+        t = text.lower().rstrip(".!")
+        if re.match(r"^(?:stop|pause|turn off|disable) (?:the )?(?:discord assistant|answering (?:my )?friends(?: on discord)?|replying on discord)$", t):
+            settings.update({"discord_assistant_enabled": False})
+            a.stop()
+            return "Okay, I've stopped answering your friends on Discord."
+        if m := re.match(r"^(?:i'?ll|i will|let me) (?:talk to|speak to|reply to|handle) (.+?)(?: myself)?$", t):
+            if a.pending or any(w.lower() == m.group(1).strip().lower() for h in a.history.values() for w, _ in h):
+                n = a.hand_over(m.group(1).strip())
+                return f"Okay, I'll leave {m.group(1).strip()} to you for two hours." if n else "I haven't been talking to them."
+        if a.pending and " on discord" not in t and " in discord" not in t:
+            m = re.match(r"^(?:tell|answer|reply to) (him|her|them|[\w' ]+?)(?: that| to say|:| -)? (.+)$", text.strip(), re.I)
+            if m:
+                who = m.group(1).strip()
+                names = {p["friend"].lower() for p in a.pending}
+                friend = who if who.lower() in names else None
+                if who.lower() in ("him", "her", "them") or friend:
+                    ok, msg = a.answer(m.group(2), friend=friend)
+                    return msg
+        return None
+
+    def _focus_command(self, t):
+        """Voice and chat for focus mode. Returns what to say, or None when t isn't about focus mode."""
+        f = self.focus
+        if m := FOCUS_START_RE.match(t):
+            if f.active:
+                return "Focus mode is already on."
+            minutes = None
+            if m.group(1):
+                minutes = int(m.group(1)) * (60 if m.group(2).lower().startswith("h") else 1)
+            if settings.get("focus_mode", "block") == "allow":   # allow-only closes everything not on the list: check first, on screen
+                names = f.preview("allow")
+                if names:
+                    return ("Allow-only focus mode would close these programs: " + ", ".join(names[:8]) +
+                            ". Open the Focus tab and press Start there to confirm.")
+            r = f.start(minutes)
+            if not r.get("ok"):
+                return r.get("error", "I couldn't start focus mode.")
+            mins = max(1, round(r["seconds_left"] / 60))
+            return (f"Focus mode is on for {mins} minutes. Notifications are paused and distractions are blocked."
+                    + (" It's strict: I'll ask for a real reason before letting anything through." if r["strict"] else ""))
+        if FOCUS_END_RE.match(t):
+            if not f.active:
+                return "Focus mode isn't on."
+            if f.session.get("strict"):
+                return "Focus mode is strict. To end it early, open the Focus tab and enter your passkey, or solve the puzzle."
+            f.end()
+            return "Focus mode ended."
+        if FOCUS_LEFT_RE.match(t):
+            if not f.active:
+                return "Focus mode isn't on."
+            left = f.status()["seconds_left"]
+            return f"About {max(1, round(left / 60))} minutes of focus left."
+        if f.active and (m := FOCUS_ASK_RE.match(t)):
+            r = f.request_access(m.group(1), m.group(2))
+            return r.get("reply") or ("Okay." if r.get("ok") else "No.")
+        return None
+
     def _quick(self, text):
         t = text.lower().strip().rstrip(".!?")
         m = lambda p: re.match(p, t)
@@ -850,6 +932,15 @@ class Brain:
             return self.quit_app(False)
         if self.quit_app and RESTART_RE.match(t):
             return self.quit_app(True)
+        if self.focus and (reply := self._focus_command(t)) is not None:
+            return reply
+        if self.dc_assistant and (reply := self._dc_assistant_command(text.strip())) is not None:
+            return reply
+        # Discord chats with friends saved under a nickname: "message Zoro on Discord hello", "open my chat with Zoro on Discord"
+        for rx in (DISCORD_OPEN_RE, DISCORD_MSG_RE, DISCORD_MSG2_RE):
+            if (d := rx.match(text.strip().rstrip("."))) and discord.find_contact(d.group(1))[1]:
+                self._qowner = "herald"
+                return discord.open_chat(d.group(1), d.group(2) if rx.groups > 1 else None)
         # Canned small talk is always polite, so in a personality like "toxic" the AI answers instead (when there is one)
         if (chat := smalltalk.reply(t)) is not None and not (settings.get("personality") == "toxic" and self._llm_available()):
             return chat

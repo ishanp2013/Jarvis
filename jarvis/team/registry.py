@@ -50,7 +50,7 @@ for _agent, _names in {
     "scholar": ["my_tasks", "my_task_add", "my_task_done", "tasks_list", "task_add", "calendar_upcoming"],
     "forge": ["prepare_work", "write_code_file"],
     "herald": ["email_unread", "email_search", "email_read", "email_compose", "email_reply", "calendar_add",
-               "discord_channels", "discord_read", "discord_post", "whatsapp_send", "whatsapp_prepare", "whatsapp_chats", "whatsapp_read_chat",
+               "discord_channels", "discord_read", "discord_post", "discord_open_chat", "whatsapp_send", "whatsapp_prepare", "whatsapp_chats", "whatsapp_read_chat",
                "slack_channels", "slack_read", "slack_post", "telegram_messages", "telegram_send",
                "github_create_issue", "notion_add"],
     "operator": ["open_app", "switch_to_app", "close_app", "arrange_windows", "find_files", "press_button",

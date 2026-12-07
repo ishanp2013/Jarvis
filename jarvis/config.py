@@ -21,6 +21,19 @@ DEFAULTS = {
     "assistant_name": "Jarvis",
     "user_name": "",
     "honorific": "sir",              # added to the end of every reply; empty = off
+    # focus mode (study / do not disturb)
+    "focus_mode": "block",           # block = block what's listed | allow = block everything except what's listed
+    "focus_minutes": 45,
+    "focus_strict": True,            # to use a blocked thing you must give a reason; to end early you need the passkey or the puzzle
+    "focus_passkey": "",             # salted hash, never the passkey itself
+    "focus_pause_notifications": True,
+    "focus_block_apps": ["Instagram", "CapCut"],
+    "focus_block_sites": ["veck.io", "youtube.com"],
+    "focus_allow_apps": [],
+    "focus_allow_sites": ["classroom.google.com", "docs.google.com", "drive.google.com", "google.com", "wikipedia.org"],
+    "focus_session": {},             # the running session, kept so a restart of Jarvis resumes it
+    "focus_discord_assistant": True,   # while focus mode is on, the JARVIS bot answers friends on Discord (switched off again afterwards)
+    "discord_assistant_auto": False,   # True while focus mode switched the assistant on by itself (so it is switched off again after)
     "personality": "jarvis",         # how Jarvis talks: a key of personality.MODES
     "confirm_close": False,          # ask before closing apps
     "confirm_sends": False,          # ask before sending messages/emails the user asked for
@@ -123,6 +136,12 @@ DEFAULTS = {
     "discord_channels": [],          # [{"id": "...", "name": "announcements"}]
     "whatsapp_enabled": True,
     "whatsapp_contacts": {},         # {"Sam": "971500000000"}: stays on this PC
+    "discord_assistant_enabled": False,   # the JARVIS bot answers friends who message it, as your personal assistant
+    "discord_assistant_scope": "contacts",   # contacts = only friends saved under Friends' nicknames | everyone = anyone who messages the bot
+    "discord_assistant_only_focus": False,   # only answer while focus mode is on
+    "discord_assistant_status": "busy studying",
+    "discord_assistant_facts": "He is a student and is busy studying right now.",   # the ONLY things it may say about you
+    "discord_contacts": {},         # {"Zoro": {"name": "xX_z0r0_Xx", "id": ""}}: the nickname you say -> their Discord name; stays on this PC
     "whatsapp_read": True,           # read WhatsApp Desktop's chat list (names, last message preview, unread)
     "notion_enabled": False,
     "notion_page_id": "",            # page notes are added to; empty = most recently edited shared page
@@ -160,7 +179,9 @@ class Settings:
             tmp.replace(SETTINGS_FILE)
 
     def public(self):
-        return dict(self._data)
+        d = dict(self._data)
+        d.pop("focus_passkey", None)   # the (hashed) strict-mode passkey is never sent to the pages
+        return d
 
 
 def get_secret(name: str) -> str:

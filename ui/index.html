@@ -79,6 +79,7 @@
       <button data-tab="today" class="active">Today</button>
       <button data-tab="chat">Team</button>
       <button data-tab="tasks">Tasks</button>
+      <button data-tab="focus">Focus</button>
       <button data-tab="activity">Activity</button>
       <button data-tab="settings">Settings</button>
       <button data-tab="connect">Connections</button>
@@ -140,6 +141,61 @@
       <div class="row"><span class="muted" id="senders-state"></span><button class="small" id="senders-save">Save</button></div>
       <label>AI requests per day for the agent <input type="number" min="0" max="500" data-set="agent_daily_budget"></label>
       <label>Your AI plan's daily limit <input type="number" min="10" max="10000" data-set="ai_daily_limit"><small>OpenRouter's free models: about 50. Jarvis always keeps some for your own questions.</small></label>
+    </div>
+
+    <div class="panel tab grow hidden scroll" id="tab-focus">
+      <h3>Focus mode</h3>
+      <p class="muted" id="focus-state">Off.</p>
+
+      <div id="focus-off">
+        <label>For how many minutes <input type="number" id="focus-minutes" min="5" max="720"></label>
+        <label>How should it work?
+          <select id="focus-mode">
+            <option value="block">Block only what's on my block list</option>
+            <option value="allow">Block everything except what's on my allow list</option>
+          </select></label>
+        <label class="check"><input type="checkbox" id="focus-strict"> Strict: to use something blocked I must give a real reason (Jarvis checks it), and I need my passkey or the long puzzle to end early</label>
+        <label class="check"><input type="checkbox" id="focus-toasts"> Pause Windows notifications while it's on</label>
+        <label class="check"><input type="checkbox" data-set="focus_discord_assistant"> Let my JARVIS bot answer friends on Discord while it's on (set it up under Connections, Discord)</label>
+        <div class="row"><span class="muted" id="focus-hint"></span><button id="focus-start">Start focus mode</button></div>
+      </div>
+
+      <div id="focus-on" class="hidden">
+        <div class="kv"><span>Time left</span><b id="focus-left">-</b></div>
+        <div class="kv"><span>Blocked so far</span><b id="focus-count">-</b></div>
+        <div class="kv"><span>Exceptions left</span><b id="focus-exc">-</b></div>
+        <h3>Need something that's blocked?</h3>
+        <label>What <input id="focus-want" placeholder="e.g. youtube.com or instagram"></label>
+        <label>Why exactly <textarea id="focus-why" rows="2" placeholder="Be specific: which lecture, which assignment?"></textarea></label>
+        <div class="row"><span class="muted" id="focus-verdict"></span><button class="small" id="focus-ask">Ask Jarvis</button></div>
+        <h3>End early</h3>
+        <label>Your passkey <input type="password" id="focus-pass" autocomplete="off"></label>
+        <div class="row"><button class="small" id="focus-puzzle">Show the puzzle instead</button><button class="small danger" id="focus-end">End focus mode</button></div>
+        <div id="focus-puzzle-box" class="hidden">
+          <p class="muted">Type this whole code exactly (it's a picture, so it can't be pasted):</p>
+          <canvas id="focus-canvas" width="300" height="148"></canvas>
+          <label>The code <input id="focus-code" autocomplete="off" spellcheck="false"></label>
+        </div>
+      </div>
+
+      <h3>Block list</h3>
+      <label>Apps (one per line) <textarea id="fl-block_apps" rows="3" placeholder="Instagram&#10;CapCut"></textarea></label>
+      <label>Websites (one per line) <textarea id="fl-block_sites" rows="3" placeholder="youtube.com&#10;veck.io"></textarea></label>
+      <div class="row"><input id="fa-block" placeholder="Paste a website link to block" spellcheck="false"><button class="small" id="fa-block-btn">Add</button></div>
+
+      <h3>Allow list <small class="muted">(used by "block everything except")</small></h3>
+      <label>Apps (one per line) <textarea id="fl-allow_apps" rows="3" placeholder="Word&#10;Notepad"></textarea></label>
+      <label>Websites (one per line) <textarea id="fl-allow_sites" rows="4"></textarea></label>
+      <div class="row"><input id="fa-allow" placeholder="Paste a website link to allow" spellcheck="false"><button class="small" id="fa-allow-btn">Add</button></div>
+      <div class="row"><select id="fa-app"><option value="">Pick a running app to add…</option></select>
+        <span><button class="small" id="fa-app-block">Block it</button> <button class="small" id="fa-app-allow">Allow it</button></span></div>
+
+      <h3>Passkey</h3>
+      <p class="muted" id="focus-pk-state"></p>
+      <label>New passkey (6+ characters) <input type="password" id="pk-new" autocomplete="off"></label>
+      <label id="pk-old-row">Current passkey <input type="password" id="pk-old" autocomplete="off"></label>
+      <div class="row"><span class="muted" id="pk-msg"></span><button class="small" id="pk-save">Save passkey</button></div>
+      <p class="muted">Websites are checked in Chrome, Edge, Brave, Vivaldi and Opera (not Firefox). It's self-control, not a lock: if Jarvis is closed in Task Manager the blocking stops, but it picks the session back up when Jarvis starts again.</p>
     </div>
 
     <div class="panel tab grow hidden" id="tab-activity">
@@ -384,6 +440,24 @@
         <div id="discord-status" class="muted"></div>
         <div id="discord-channels"></div>
         <button class="small danger" id="discord-disconnect">Disconnect</button>
+        <h3>Friends' nicknames</h3>
+        <p class="muted">Their Discord names are hard to say, so give each friend a nickname you can speak. Then say "message Zoro on Discord hello" or "open my chat with Zoro on Discord": Jarvis opens the chat in the Discord app and types the message for you, and <b>you press Enter to send it</b>. In channels Jarvis reads aloud, they're called by their nickname too. Optional: their user ID (Discord → Settings → Advanced → Developer Mode, then right-click them → Copy User ID) makes the match exact.</p>
+        <div class="secret-row"><input id="dc-nick" placeholder="Nickname you say, e.g. Zoro"><input id="dc-name" placeholder="Their Discord name, exactly" spellcheck="false"><button class="small" id="dc-add">Add</button></div>
+        <input id="dc-id" placeholder="User ID (optional)" spellcheck="false">
+        <ul id="dc-contacts"></ul>
+        <h3>Your JARVIS assistant on Discord</h3>
+        <p class="muted">The bot answers friends who message it, as <b>your personal assistant</b> (it never pretends to be you). Friends DM it from the bot's profile in a server you share, or @mention it in a server. It introduces itself, chats casually, only says what you allow below, and asks <b>you</b> (by voice and here) when it needs a decision. It can't see your own DMs. The bot has to share a server with each friend (invite it with the same link you used for your channels), and it's best to name it "JARVIS" in the Discord developer portal so friends recognise it.</p>
+        <label class="check"><input type="checkbox" id="dca-on"> Let my JARVIS bot answer friends</label>
+        <div id="dca-status" class="muted"></div>
+        <label>Link for your friends to add JARVIS to their own Discord (once)
+          <span class="secret-row"><input id="dca-link" readonly spellcheck="false"><button class="small" id="dca-copy">Copy</button></span></label>
+        <p class="muted">After a friend opens this link and presses Authorize, they can type <b>/jarvis</b> and a message in <b>any chat, including their DM with you</b>, and JARVIS answers there. No server and no risk to your account. (In the Discord developer portal, Installation, tick "User Install" and pick "Discord Provided Link".)</p>
+        <label>Who can talk to it
+          <select id="dca-scope"><option value="contacts">Only friends saved under Friends' nicknames</option><option value="everyone">Anyone who messages the bot</option></select></label>
+        <label class="check"><input type="checkbox" id="dca-focus"> Only while focus mode is on</label>
+        <label>What I'm up to (it tells friends this) <input id="dca-state" placeholder="busy studying for tomorrow's math exam"></label>
+        <label>The only things it may say about me <textarea id="dca-facts" rows="3"></textarea></label>
+        <div id="dca-pending"></div>
       </div>
       <div class="card">
         <h3>Your phone (KDE Connect)</h3>

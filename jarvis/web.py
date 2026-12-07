@@ -34,7 +34,7 @@ PHONE_METHODS = {"init", "send_text", "voice", "stop", "approve", "reject", "int
                  "jobs", "prepare_task", "open_result", "today", "brief_me", "team", "team_feed", "chat_history", "ask_agent"}
 # The phone app's own files, served before pairing so it can show the pairing screen (and work offline).
 APP_SHELL = {"mobile.html", "mobile.js", "mobile.css", "manifest.json", "sw.js", "icon.svg", "orb.js"}
-INJECT = ("index.html", "overlay.html", "mobile.html")
+INJECT = ("index.html", "overlay.html", "mobile.html", "focus-blocked.html")
 
 
 class Hub:

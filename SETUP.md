@@ -98,6 +98,31 @@ To set up ElevenLabs:
    - pick a voice. Look for labels like *British, middle-aged, calm/deep*. Premade voices such as "George" or "Daniel" fit, if they're still listed.
 3. Lower **Stability** for more expression; raise it for a steadier, more "AI" delivery.
 
+
+## 4c. Focus mode (study / do not disturb)
+
+Dashboard → **Focus**, or say "start focus mode" / "start focus mode for 45 minutes".
+- **Notifications:** Windows notifications are paused, and Jarvis stays quiet, until it ends.
+- **Two ways to run it:** *block only my block list* (default: Instagram, CapCut, veck.io, youtube.com; add your own, and paste a link to add a site), or *block everything except my allow list*. Programs that aren't allowed are asked to close (they can still ask you to save). Before an allow-only session starts you see which running programs it will close.
+- **Websites:** Jarvis reads the address bar of the Chrome (or Edge, Brave, Vivaldi, Opera) window in front and sends a blocked site to a Jarvis page that asks why you need it. Firefox isn't covered.
+- **Strict:** to use something blocked, say or type exactly why ("I need to use YouTube because my teacher set a physics lecture for tomorrow's homework"); Jarvis's AI judges the reason, grants a few minutes if it's genuine, and refuses vague ones ("bored", "a quick look"). You get 3 exceptions per session. To end early you need your **passkey** (set it under Focus → Passkey) or the **long puzzle** (a 64-character code shown as a picture). "Close yourself" is refused while strict focus is on.
+- **Honest limit:** it's self-control, not a lock. Ending Jarvis in Task Manager stops the blocking, but the session resumes when Jarvis starts again.
+
+## 4d. Discord friends' nicknames
+
+Connections → Discord → *Friends' nicknames*: give each friend a name you can say, plus the exact name Discord shows for them (optionally their user ID). Then "message Zoro on Discord hello" or "open my chat with Zoro on Discord" opens the chat in the Discord app (its Ctrl+K search) and **types the message without sending it: you press Enter**. Channels Jarvis reads aloud use the nicknames too. The bot still can't read your DMs.
+
+## 4e. Your JARVIS assistant on Discord
+
+Connections → Discord → *Your JARVIS assistant on Discord*. The JARVIS **bot** answers friends who message it, as **your personal assistant** (it never pretends to be you).
+- **/jarvis in any chat (best):** in the Discord developer portal, Installation, tick **User Install** and pick **Discord Provided Link**. Jarvis shows an install link (Connections, Discord); send it to a friend. Once they press Authorize, they can type `/jarvis` and a message in **any chat, including their DM with you**, and JARVIS answers right there (no server needed, no risk to your account). They type `/jarvis` for each message; Discord lets the bot answer into that chat for 15 minutes, so a late answer from you is kept and delivered at their next `/jarvis`.
+- **Or message the bot:** the bot must share a server with each friend (invite it with the link you used for your channels), and it's best to rename it "JARVIS" in the Discord developer portal (that's the name friends see). Friends then open its profile in that server and press *Message*, or @mention it in a channel. Nothing needs switching on in the developer portal.
+- **Who:** only friends saved under *Friends' nicknames* (default), or anyone who messages the bot. Optionally only while focus mode is on.
+- **What it says:** it introduces itself ("This is JARVIS, <you>'s personal assistant. He's busy studying…"), chats casually, and says only the facts you list about you. It declines secrets and passwords, refuses to impersonate you, and never agrees to plans or favours for you.
+- **When it needs you:** it tells friends it will check, and asks you by voice and in this card. Answer by saying "tell him yes, 8 works" (or type it here); Jarvis passes it on in its own voice. "I'll talk to Zoro myself" makes it stay quiet with them for 2 hours. "Stop answering on Discord" switches it off.
+- **Limits:** a few seconds between replies, 60 a day per friend, and one waiting question per friend, so it can't spam you or them. With Private mode on it only runs with a local AI model (Ollama), because it reads your friends' messages.
+- **It cannot** read your own DMs or act as your account: only the bot.
+
 ## 5. Microsoft: Outlook.com, Calendar and To Do
 
 This uses Microsoft's official sign-in and the Microsoft Graph API.

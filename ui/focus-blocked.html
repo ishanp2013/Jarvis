@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Focus mode</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; min-height: 100%; background: #090603; color: #f1e6cf; font: 500 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+  body { display: grid; place-items: center; padding: 24px; }
+  main { width: min(560px, 100%); background: #141108; border: 1px solid #5a4113; border-radius: 16px; padding: 28px; box-shadow: 0 12px 40px rgba(0,0,0,.6); }
+  h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: .04em; color: #ffb547; }
+  .site { font-weight: 700; color: #ffe2a6; }
+  p { margin: 10px 0; color: #cdbf9d; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 90px; padding: 10px 12px; border-radius: 10px; border: 1px solid #5a4113; background: #0b0803; color: inherit; font: inherit; resize: vertical; }
+  button, a.btn { display: inline-block; margin: 10px 8px 0 0; padding: 9px 16px; border-radius: 10px; border: 1px solid #ffb547; background: #ffb547; color: #1a1205; font: 700 14px "Segoe UI", sans-serif; cursor: pointer; text-decoration: none; }
+  button.ghost, a.ghost { background: transparent; color: #ffb547; }
+  button:disabled { opacity: .5; cursor: wait; }
+  #out { margin-top: 12px; min-height: 24px; font-weight: 600; }
+  #out.no { color: #ff8a7a; } #out.yes { color: #7be0a3; }
+  small { color: #8d7a52; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Focus mode is on</h1>
+  <p><span class="site" id="site">That site</span> is blocked while you study.</p>
+  <p>If you really need it for school, say exactly what for. Jarvis checks the reason, and "bored" or "just a quick look" won't pass.</p>
+  <textarea id="reason" placeholder="e.g. I need to watch the photosynthesis lecture my biology teacher set for tomorrow's homework"></textarea>
+  <div>
+    <button id="ask">Ask Jarvis</button>
+    <a class="btn ghost" href="https://classroom.google.com">Back to Classroom</a>
+  </div>
+  <div id="out"></div>
+  <p><small>You only get a few exceptions per session, and each lasts a few minutes.</small></p>
+</main>
+<!--bridge-->
+<script>
+  const site = new URLSearchParams(location.search).get("site") || "";
+  document.getElementById("site").textContent = site || "That site";
+  const out = document.getElementById("out"), btn = document.getElementById("ask");
+  btn.onclick = async () => {
+    const api = window.jarvisApi;
+    if (!api) { out.className = "no"; out.textContent = "Jarvis isn't reachable right now."; return; }
+    btn.disabled = true; out.className = ""; out.textContent = "Thinking…";
+    try {
+      const r = await api.focus_request(site, document.getElementById("reason").value);
+      out.className = r.ok ? "yes" : "no"; out.textContent = r.reply || (r.ok ? "Approved." : "No.");
+      if (r.ok && site) setTimeout(() => { location.href = "https://" + site; }, 1500);
+    } catch (e) { out.className = "no"; out.textContent = "Something went wrong: " + e.message; }
+    btn.disabled = false;
+  };
+</script>
+</body>
+</html>
