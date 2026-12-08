@@ -12,7 +12,7 @@ A personal AI assistant for Windows 11, in the spirit of Iron Man's Jarvis. Say 
 
 A gold hologram orb animates as it speaks.
 
-Jarvis runs in the background, starts with Windows and is reachable from your phone anywhere through a private network. It's built to stay light on a mid-range laptop (developed on a Ryzen 5 3500U). Wake word and speech recognition run on your PC, and common commands work with no AI and no internet.
+Jarvis runs in the background, starts with Windows and is reachable from your phone anywhere through a private network. It's built to stay light on a mid-range laptop (developed on an Intel Core i7-14650HX). Wake word and speech recognition run on your PC, and common commands work with no AI and no internet.
 
 ---
 
