@@ -15,7 +15,7 @@ class DiscordContactTests(unittest.TestCase):
     def test_old_and_new_formats(self):
         with with_book({"Zoro": "xX_z0r0_Xx", "Sam": {"name": "sam.k", "id": "123"}}):
             c = discord.contacts()
-            self.assertEqual(c["Zoro"], {"name": "xX_z0r0_Xx", "id": ""})
+            self.assertEqual(c["Zoro"], {"name": "xX_z0r0_Xx", "id": "", "note": ""})
             self.assertEqual(c["Sam"]["id"], "123")
 
     def test_find_by_what_you_say(self):
@@ -36,12 +36,25 @@ class DiscordContactTests(unittest.TestCase):
     def test_save_and_remove(self):
         with with_book({}), mock.patch.object(settings, "update") as upd:
             book = discord.save_contact("Zoro", "xX_z0r0_Xx", "ID 123456")
-            self.assertEqual(book["Zoro"], {"name": "xX_z0r0_Xx", "id": "123456"})
+            self.assertEqual(book["Zoro"], {"name": "xX_z0r0_Xx", "id": "123456", "note": ""})
             upd.assert_called()
             with self.assertRaises(ValueError):
                 discord.save_contact("", "x")
             with self.assertRaises(ValueError):
                 discord.save_contact("Zoro", "  ")
+
+    def test_notes_survive_re_adding_and_can_be_changed_on_their_own(self):
+        book = {"Zoro": {"name": "old name", "id": "111", "note": "huge Drake fan"}}
+        with with_book(book), mock.patch.object(settings, "update") as upd:
+            fixed = discord.save_contact("Zoro", "new name", "", None)        # re-adding to fix the name keeps the note and the ID
+            self.assertEqual((fixed["Zoro"]["name"], fixed["Zoro"]["id"], fixed["Zoro"]["note"]), ("new name", "111", "huge Drake fan"))
+            changed = discord.set_note("Zoro", "  loves   Valorant  ")
+            self.assertEqual(changed["Zoro"]["note"], "loves Valorant")
+            self.assertEqual(changed["Zoro"]["name"], "old name")             # only the note changed
+            self.assertEqual(discord.save_contact("Zoro", "x", "", "")["Zoro"]["note"], "")   # an explicit empty note clears it
+            with self.assertRaises(ValueError):
+                discord.set_note("Nobody", "hi")
+            upd.assert_called()
 
     def test_commands(self):
         for s in ("open my chat with Zoro on Discord", "go to my dm with zoro on discord"):

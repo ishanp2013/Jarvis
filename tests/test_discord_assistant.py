@@ -16,6 +16,9 @@ def reply_json(text, ask=None, kind=None):
     return json.dumps({"kind": kind or ("about_owner" if ask else "chat"), "reply": text, "owner_question": ask})
 
 
+from jarvis.tools import discord as _discord_tools  # noqa: E402,F401
+
+
 class AssistantTests(unittest.TestCase):
     def setUp(self):
         p = mock.patch.dict(settings._data, {"discord_assistant_enabled": True, "discord_assistant_scope": "contacts", "discord_contacts": BOOK,
@@ -165,6 +168,101 @@ class AssistantTests(unittest.TestCase):
         self.assertNotIn("abc", link)
         with mock.patch.object(da, "get_secret", return_value=""):
             self.assertEqual(da.app_id(), "")
+
+    def test_study_announcement_goes_only_to_friends_with_a_known_id(self):
+        book = {"Zoro": {"name": "xX_z0r0_Xx", "id": "111", "note": ""}, "Sam": {"name": "sam.k", "id": "", "note": ""},
+                "Rishi": {"name": "rishi", "id": "444", "note": ""}}
+        sent = []
+        self.a.client_for_tests = True
+        self.a.send_to = lambda uid, ch, text: sent.append((uid, ch, text)) or (uid != "444")      # Rishi's DMs are closed
+        with mock.patch.dict(settings._data, {"discord_contacts": book}), mock.patch.object(da, "get_secret", return_value=""):
+            res = self.a.announce_study(45, wait=0, now=T0)
+        self.assertEqual(res["sent"], ["Zoro"])
+        skipped = dict(res["skipped"])
+        self.assertIn("no user ID", skipped["Sam"])
+        self.assertIn("wouldn't deliver", skipped["Rishi"])
+        uid, channel, text = sent[0]
+        self.assertEqual((uid, channel), ("111", None))                  # a direct message, not a channel
+        for needle in ("JARVIS", "personal assistant", "study mode", "45 minutes", "/jarvis"):
+            self.assertIn(needle, text)
+
+    def test_the_summary_is_short_and_says_each_reason_once(self):
+        res = {"sent": ["Zoro"], "skipped": [("Rishi", da.NO_ID), ("Kishan", da.NO_ID), ("Neel", da.NO_ID), ("Azim", "Discord wouldn't deliver it")]}
+        text = da.announcement_summary(res)
+        self.assertIn("Told Zoro", text)
+        self.assertIn("Rishi, Kishan, Neel", text)
+        self.assertEqual(text.count("user ID"), 1)                     # the long explanation appears once, not once per friend
+        self.assertIn("Azim (Discord wouldn't deliver it)", text)
+        self.assertLess(len(text), 520)
+        self.assertEqual(da.announcement_summary({"sent": [], "skipped": []}), "")
+        self.assertIn("isn't connected", da.announcement_summary({"sent": [], "skipped": [("everyone", "the Discord bot isn't connected")]}))
+
+    def test_a_user_id_can_be_pasted_for_one_friend(self):
+        from jarvis.tools import discord
+        book = {"Zoro": {"name": "pretend_friend", "id": "", "note": "huge Drake fan"}}
+        with mock.patch.dict(settings._data, {"discord_contacts": book}), mock.patch.object(settings, "update"):
+            saved = discord.set_id("Zoro", " 987654321098765432 ")
+            self.assertEqual(saved["Zoro"]["id"], "987654321098765432")
+            self.assertEqual(saved["Zoro"]["note"], "huge Drake fan")          # only the ID changed
+            self.assertEqual(discord.set_id("Zoro", "")["Zoro"]["id"], "")
+            with self.assertRaises(ValueError):
+                discord.set_id("Zoro", "12345")                                # not a real user ID
+            with self.assertRaises(ValueError):
+                discord.set_id("Nobody", "987654321098765432")
+
+    def test_nobody_is_told_twice_within_an_hour(self):
+        book = {"Zoro": {"name": "xX_z0r0_Xx", "id": "111", "note": ""}}
+        self.a.client_for_tests = True
+        self.a.send_to = lambda *args: True
+        with mock.patch.dict(settings._data, {"discord_contacts": book}), mock.patch.object(da, "get_secret", return_value=""):
+            self.assertEqual(self.a.announce_study(30, wait=0, now=T0)["sent"], ["Zoro"])
+            again = self.a.announce_study(30, wait=0, now=T0 + 600)
+            self.assertEqual(again["sent"], [])
+            self.assertIn("already told", dict(again["skipped"])["Zoro"])
+            self.assertEqual(self.a.announce_study(30, wait=0, now=T0 + 4000)["sent"], ["Zoro"])
+
+    def test_nothing_is_sent_when_the_bot_is_not_connected(self):
+        self.a.send_to = mock.Mock(return_value=True)
+        res = self.a.announce_study(30, wait=0)
+        self.assertEqual(res["sent"], [])
+        self.assertEqual(res["skipped"][0][0], "everyone")
+        self.a.send_to.assert_not_called()
+
+    def test_a_friends_id_is_learned_when_they_first_talk_to_the_bot(self):
+        from jarvis.tools import discord
+        book = {"Zoro": {"name": "pretend_friend", "id": "", "note": ""}}
+        with mock.patch.dict(settings._data, {"discord_contacts": book}), mock.patch.object(settings, "update") as upd:
+            self.assertTrue(discord.learn_id({"id": 987654321, "username": "pretend_friend", "global_name": "Zoro"}))
+            saved = upd.call_args[0][0]["discord_contacts"]
+            self.assertEqual(saved["Zoro"]["id"], "987654321")
+            self.assertFalse(discord.learn_id({"id": 5, "username": "stranger"}))              # not a saved friend: nothing learned
+
+    def test_a_note_about_a_friend_is_used_for_that_friend_only(self):
+        book = {"Zoro": {"name": "xX_z0r0_Xx", "id": "", "note": "huge Drake fan, plays Valorant"},
+                "Sam": {"name": "sam.k", "id": "", "note": "allergic to peanuts"}}
+        sam = {"id": "333", "username": "sam.k", "global_name": "Sam"}
+        with mock.patch.dict(settings._data, {"discord_contacts": book}):
+            self.a.handle(ZORO, "who is ur fav singer", now=T0)
+            zoro_prompt = self.complete.call_args[0][0]
+            self.a.handle(sam, "hello", now=T0 + 10)
+            sam_prompt = self.complete.call_args[0][0]
+        self.assertIn("huge Drake fan, plays Valorant", zoro_prompt)
+        self.assertNotIn("peanuts", zoro_prompt)                   # one friend's note never reaches another friend's chat
+        self.assertIn("peanuts", sam_prompt)
+        self.assertNotIn("huge Drake fan, plays Valorant", sam_prompt)
+
+    def test_no_note_means_no_note_section(self):
+        self.a.handle(ZORO, "hi", now=T0)
+        self.assertNotIn("What Ishan told you about", self.complete.call_args[0][0])
+
+    def test_notes_are_saved_trimmed_and_capped(self):
+        from jarvis.tools import discord
+        with mock.patch.dict(settings._data, {"discord_contacts": {}}), mock.patch.object(settings, "update"):
+            book = discord.save_contact("Zoro", "xX_z0r0_Xx", "", "  loves   Drake \n and Valorant " + "x" * 500)
+        self.assertLessEqual(len(book["Zoro"]["note"]), 300)
+        self.assertTrue(book["Zoro"]["note"].startswith("loves Drake and Valorant"))
+        with mock.patch.dict(settings._data, {"discord_contacts": {"Old": "oldname"}}):
+            self.assertEqual(discord.contacts()["Old"]["note"], "")        # contacts saved before notes existed still work
 
     def test_plain_text_answers_still_work(self):
         self.model_said = "just some plain text"

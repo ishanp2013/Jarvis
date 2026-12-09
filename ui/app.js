@@ -787,7 +787,10 @@ function setupFocus() {
   api.running_apps().then((apps) => {
     const sel = $("#fa-app");
     (apps || []).filter((a) => !["pythonw", "python", "explorer"].includes(a.app)).forEach((a) => {
-      const o = document.createElement("option"); o.value = a.app; o.textContent = `${a.app}  (${a.title})`; sel.appendChild(o);
+      const browser = ["msedge", "chrome", "brave", "vivaldi", "opera", "firefox"].includes(a.app);
+      const o = document.createElement("option");
+      o.value = browser ? a.title.replace(/\s*[-–].*$/, "") || a.app : a.app;      // an installed web app in Edge/Chrome is blocked by its name
+      o.textContent = browser ? `${o.value}  (${a.app} window)` : `${a.app}  (${a.title})`; sel.appendChild(o);
     });
   }).catch(() => {});
 
@@ -973,9 +976,10 @@ function wire() {
     if (r.ok) refreshIntegrations();
   };
   $("#dc-add").onclick = async () => {
-    const r = await api.discord_save_contact($("#dc-nick").value, $("#dc-name").value, $("#dc-id").value);
+    // an empty note box means "keep the note already saved for this nickname" (change notes in the list below)
+    const r = await api.discord_save_contact($("#dc-nick").value, $("#dc-name").value, $("#dc-id").value, $("#dc-note").value.trim() || null);
     if (!r.ok) { toast(r.error); return; }
-    $("#dc-nick").value = $("#dc-name").value = $("#dc-id").value = "";
+    $("#dc-nick").value = $("#dc-name").value = $("#dc-id").value = $("#dc-note").value = "";
     renderDiscordContacts(r.contacts);
   };
   $("#wa-add").onclick = async () => {
@@ -1018,6 +1022,10 @@ async function loadDca(fill = true) { try { renderDca(await api.dc_assistant_sta
 function setupDca() {
   if (!$("#dca-on")) return;
   $("#dca-on").onchange = async (e) => renderDca(await api.dc_assistant_toggle(e.target.checked), false);
+  $("#dca-announce").onclick = async () => {
+    if (!confirm("The JARVIS bot will message your saved Discord friends (only the ones whose user ID it knows) that you're studying and how to reach it. Send it?")) return;
+    const r = await api.dc_announce_study(); toast(r.message);
+  };
   $("#dca-copy").onclick = async () => {
     const link = $("#dca-link").value; if (!link) { toast("Add your bot token first."); return; }
     try { await navigator.clipboard.writeText(link); toast("Link copied. Send it to your friend."); } catch { $("#dca-link").select(); toast("Press Ctrl+C to copy the selected link."); }
@@ -1030,11 +1038,35 @@ function setupDca() {
 function renderDiscordContacts(book) {
   const ul = $("#dc-contacts"); if (!ul) return; ul.innerHTML = "";
   for (const [nick, c] of Object.entries(book || {})) {
-    const li = document.createElement("li");
-    li.textContent = `${nick} · ${c.name}${c.id ? " · ID " + c.id : ""}`;
+    const li = document.createElement("li"); li.style.display = "block";
+    const head = document.createElement("div");
+    head.textContent = `${nick} · ${c.name}${c.id ? " · ID " + c.id : " · no user ID yet"}`;
+    const edit = document.createElement("button"); edit.className = "small ghost"; edit.textContent = "Edit name / ID";
+    edit.onclick = () => {   // put the name and ID back in the boxes at the top; press Add to save (the note is kept)
+      $("#dc-nick").value = nick; $("#dc-name").value = c.name || ""; $("#dc-id").value = c.id || ""; $("#dc-note").value = "";
+      $("#dc-name").focus();
+    };
     const b = document.createElement("button"); b.className = "small ghost"; b.textContent = "Remove";
     b.onclick = async () => renderDiscordContacts(await api.discord_remove_contact(nick));
-    li.appendChild(b); ul.appendChild(li);
+    head.appendChild(edit); head.appendChild(b);
+    // this friend's Discord user ID: paste it here (saved when you click away). Needed for "tell my friends I'm studying".
+    const idBox = document.createElement("input"); idBox.value = c.id || ""; idBox.style.width = "100%"; idBox.spellcheck = false;
+    idBox.placeholder = `${nick}'s Discord user ID (right-click them in Discord, Copy User ID)`;
+    idBox.addEventListener("change", async () => {
+      const r = await api.discord_set_id(nick, idBox.value);
+      if (r.ok) { head.firstChild.textContent = `${nick} · ${c.name}${idBox.value.trim() ? " · ID saved" : " · no user ID yet"}`; toast(idBox.value.trim() ? "ID saved." : "ID cleared."); }
+      else { toast(r.error); }
+    });
+    // this friend's note: always shown here, and saved by itself when you click away
+    const note = document.createElement("input"); note.value = c.note || ""; note.maxLength = 300; note.style.width = "100%"; note.style.marginTop = "4px";
+    note.placeholder = `Note about ${nick}, e.g. huge Drake fan, plays Valorant`;
+    const state = document.createElement("small"); state.className = "muted"; state.textContent = c.note ? "Note saved." : "No note yet.";
+    note.addEventListener("input", () => { state.textContent = "Click away to save…"; });
+    note.addEventListener("change", async () => {
+      const r = await api.discord_set_note(nick, note.value);
+      if (r.ok) { state.textContent = note.value.trim() ? "Note saved." : "Note cleared."; } else { toast(r.error); }
+    });
+    li.appendChild(head); li.appendChild(idBox); li.appendChild(note); li.appendChild(state); ul.appendChild(li);
   }
 }
 

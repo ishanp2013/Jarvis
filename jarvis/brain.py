@@ -600,7 +600,9 @@ DISCORD_MSG2_RE = re.compile(r"^(?:message|dm|text|tell) (.+?) (?:saying|that|to
 _FOCUS = r"(?:focus|study|do not disturb|dnd|concentration)(?: mode)?"
 FOCUS_START_RE = re.compile(rf"^(?:please |ok |okay |hey )*(?:start|begin|turn on|enable|activate|switch on|enter|go into|put me in)(?: the)? {_FOCUS}"
                             r"(?: for (\d{1,3}) ?(minutes?|mins?|hours?|hrs?))?$|^(?:focus|study|do not disturb|dnd) mode on$|^(?:i want to|let me|time to) (?:focus|study)$")
-FOCUS_END_RE = re.compile(rf"^(?:please |ok |okay )*(?:end|stop|turn off|disable|exit|leave|quit|cancel|switch off)(?: the)? {_FOCUS}$|^i'?m done (?:studying|focusing)$")
+FOCUS_END_RE = re.compile(rf"^(?:please |ok |okay )*(?:end|stop|turn off|disable|exit|leave|quit|cancel|switch off)(?: the)? {_FOCUS}$|^i'?m done (?:studying|focusing)$"
+                          rf"|\b(?:i'?m|i am|we'?re) (?:done|finished) (?:with )?(?:studying|focusing)\b|\b(?:turn|switch|shut) (?:off|it off)\b.{{0,30}}\b{_FOCUS}"
+                          rf"|\b(?:turn|switch|shut) (?:the )?{_FOCUS} off\b|\b(?:end|stop|disable|exit|cancel) (?:the )?{_FOCUS}\b")
 FOCUS_LEFT_RE = re.compile(r"^how (?:long|much time) (?:is |do i have |have i got )?left(?: in (?:focus|study)(?: mode)?| of focus)?$")
 FOCUS_ASK_RE = re.compile(r"^(?:i need|i have to|i must|let me|can i|could i|please let me|allow me|i want)(?: to)?(?: (?:use|open|watch|visit|go (?:on|to)|access|check|have))?"
                           r" (.+?) (?:because|since|for|so i can|so that i can|to) (.{8,})$")
@@ -893,11 +895,14 @@ class Brain:
             mins = max(1, round(r["seconds_left"] / 60))
             return (f"Focus mode is on for {mins} minutes. Notifications are paused and distractions are blocked."
                     + (" It's strict: I'll ask for a real reason before letting anything through." if r["strict"] else ""))
-        if FOCUS_END_RE.match(t):
+        if FOCUS_END_RE.search(t):
             if not f.active:
                 return "Focus mode isn't on."
-            if f.session.get("strict"):
-                return "Focus mode is strict. To end it early, open the Focus tab and enter your passkey, or solve the puzzle."
+            if f.session.get("strict"):             # three ways out: a real reason (judged by the AI), the passkey, or the puzzle
+                r = f.request_end(t)
+                if r["ok"]:
+                    return r["reply"]
+                return r["reply"] + " (Or open the Focus tab and enter your passkey, or solve the puzzle.)"
             f.end()
             return "Focus mode ended."
         if FOCUS_LEFT_RE.match(t):

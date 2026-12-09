@@ -32,7 +32,8 @@ DEFAULTS = {
     "focus_allow_apps": [],
     "focus_allow_sites": ["classroom.google.com", "docs.google.com", "drive.google.com", "google.com", "wikipedia.org"],
     "focus_session": {},             # the running session, kept so a restart of Jarvis resumes it
-    "focus_discord_assistant": True,   # while focus mode is on, the JARVIS bot answers friends on Discord (switched off again afterwards)
+    "focus_tell_friends": True,        # when focus mode starts, the JARVIS bot tells your saved Discord friends you're studying and how to reach it
+    "focus_discord_assistant": True,  # while focus mode is on, the JARVIS bot answers friends on Discord (switched off again afterwards)
     "discord_assistant_auto": False,   # True while focus mode switched the assistant on by itself (so it is switched off again after)
     "personality": "jarvis",         # how Jarvis talks: a key of personality.MODES
     "confirm_close": False,          # ask before closing apps

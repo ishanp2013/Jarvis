@@ -79,6 +79,12 @@ def is_local(host):
     return host in ("localhost", "127.0.0.1", "::1") or host.startswith("127.") or host.endswith(".local")
 
 
+BROWSER_TITLES = ("microsoft edge", "google chrome", "brave", "vivaldi", "opera", "mozilla firefox")
+APP_SITES = {"instagram": ("instagram.com",), "tiktok": ("tiktok.com",), "youtube": ("youtube.com",), "facebook": ("facebook.com",),
+             "snapchat": ("snapchat.com",), "twitter": ("twitter.com", "x.com"), "reddit": ("reddit.com",), "netflix": ("netflix.com",),
+             "twitch": ("twitch.tv",), "capcut": ("capcut.com",)}
+
+
 def app_matches(exe, entry):
     """Does the running program name `exe` ('capcut', 'instagram') match a list entry ('CapCut', 'instagram.exe')?"""
     e = re.sub(r"\.exe$", "", (entry or "").strip().lower()).replace(" ", "")
@@ -185,6 +191,7 @@ def navigate(hwnd, url):
 
 
 TOAST_KEY = r"Software\Microsoft\Windows\CurrentVersion\PushNotifications"
+TOAST_POLICY_KEY = r"Software\Policies\Microsoft\Windows\CurrentVersion\PushNotifications"
 
 
 def get_toasts():
@@ -196,14 +203,87 @@ def get_toasts():
         return 1
 
 
-def set_toasts(on):
-    """Windows' own 'notifications from apps' switch (no admin rights needed)."""
+APP_TOAST_KEY = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings"
+
+
+def pause_app_toasts():
+    """Switch off notifications app by app, the same per-app switch as Settings, System, Notifications. Windows honours it at once, which the
+    global switch isn't on newer Windows 11. Apps we switched off are remembered (in settings) so resume_app_toasts puts exactly them back.
+    Safe to call again: it also catches apps that showed their first notification meanwhile."""
     import winreg
+    done = list(settings.get("focus_app_toasts_off") or [])
+    changed = 0
+    try:
+        base = winreg.OpenKey(winreg.HKEY_CURRENT_USER, APP_TOAST_KEY)
+    except OSError:
+        return 0
+    with base:
+        i = 0
+        while True:
+            try:
+                name = winreg.EnumKey(base, i)
+            except OSError:
+                break
+            i += 1
+            if name in done:
+                continue
+            try:
+                with winreg.OpenKey(base, name, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+                    try:
+                        enabled = int(winreg.QueryValueEx(k, "Enabled")[0])
+                    except OSError:
+                        enabled = 1                                   # no value = on
+                    if enabled:
+                        winreg.SetValueEx(k, "Enabled", 0, winreg.REG_DWORD, 0)
+                        done.append(name)
+                        changed += 1
+            except OSError:
+                continue
+    settings.update({"focus_app_toasts_off": done})
+    return changed
+
+
+def resume_app_toasts():
+    import winreg
+    for name in list(settings.get("focus_app_toasts_off") or []):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APP_TOAST_KEY + "\\" + name, 0, winreg.KEY_SET_VALUE) as k:
+                winreg.SetValueEx(k, "Enabled", 0, winreg.REG_DWORD, 1)
+        except OSError:
+            pass
+    settings.update({"focus_app_toasts_off": []})
+
+
+def set_toasts(on):
+    """Windows' own 'notifications from apps' switch (no admin rights needed), plus every app's own switch."""
+    import winreg
+    try:
+        pause_app_toasts() if not on else resume_app_toasts()
+    except Exception:
+        log.exception("per-app notifications")
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, TOAST_KEY) as k:
         winreg.SetValueEx(k, "ToastEnabled", 0, winreg.REG_DWORD, 1 if on else 0)
+    settings.update({"focus_toasts_off": not on})         # remember it's us who switched them off, so a crash can never leave them off
+    try:                    # best effort: some Windows builds forbid writing this policy without admin rights (it then does nothing)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, TOAST_POLICY_KEY) as k:
+            if on:
+                try:
+                    winreg.DeleteValue(k, "NoToastApplicationNotification")
+                except FileNotFoundError:
+                    pass
+            else:
+                winreg.SetValueEx(k, "NoToastApplicationNotification", 0, winreg.REG_DWORD, 1)
+    except OSError:
+        pass
 
 
 # ------------------------------------------------------------------ the engine
+
+END_SYSTEM = ("A student turned on strict focus mode and now asks to end it early, giving a reason. Approve only a genuine reason: they "
+              "name the work they actually finished (an assignment, a chapter, today's study plan), or something real came up (an emergency, "
+              "family, they must leave, a class or exam starts). Deny vague or leisure reasons ('I'm bored', 'I'm tired of it', 'I just want to "
+              "play', 'I want Instagram') and a bare 'I'm done' with no detail: ask what they finished. Be strict but fair. "
+              "Reply with JSON only: {\"approve\": true|false, \"reply\": \"one short sentence to the student\"}.")
 
 JUDGE_SYSTEM = ("You help a student stay focused while studying. They turned on focus mode and now ask for temporary access to something "
                 "blocked (an app or a website) and give a reason. Decide if the reason is a genuine, specific study or school need "
@@ -248,6 +328,12 @@ class Focus:
         elif s:
             self._restore_toasts(s)
             settings.update({"focus_session": {}})
+        if not (settings.get("focus_session") or {}) and (settings.get("focus_toasts_off") or settings.get("focus_app_toasts_off")):
+            try:                        # no session, but Windows notifications were left switched off by us (e.g. after a crash): turn them back on
+                set_toasts(True)
+                log.info("notifications switched back on")
+            except Exception:
+                log.exception("couldn't restore notifications")
 
     def status(self):
         s = self.session
@@ -284,11 +370,26 @@ class Focus:
         listed = any(app_matches(exe, a) for a in apps)
         return (listed if mode == "block" else not listed) and not self._app_passed(exe)
 
+    def pwa_blocked(self, exe, title):
+        """A website installed as an app (Edge/Chrome 'Install as app') runs as the browser, in a window with no browser name in its title.
+        Block-list mode only: it's closed when the title contains a listed app name, e.g. 'Instagram'."""
+        mode = (self.session or {}).get("mode") or settings.get("focus_mode", "block")
+        t = (title or "").lower()
+        if mode != "block" or exe not in BROWSERS or not t or any(b in t for b in BROWSER_TITLES):
+            return False
+        apps, _ = self._lists("block")
+        for a in apps:
+            name = re.sub(r"\.exe$", "", a.strip().lower())
+            if len(name) >= 4 and name in t and not self._app_passed(name):
+                return True
+        return False
+
     def site_blocked(self, host, mode=None):
         mode = mode or (self.session or {}).get("mode") or settings.get("focus_mode", "block")
         if not host or is_local(host):
             return False
-        _, sites = self._lists(mode)
+        apps, sites = self._lists(mode)
+        sites = list(sites) + [d for a in apps for d in APP_SITES.get(re.sub(r"\.exe$", "", a.strip().lower()), ())]   # blocking "Instagram" also blocks instagram.com
         listed = any(site_matches(host, d) for d in sites)
         blocked = listed if mode == "block" else not listed
         return blocked and not any(self._passed(f"site:{d}") for d in {host, *host_parts(host)})
@@ -377,6 +478,33 @@ class Focus:
         self.finish("Focus mode ended early.")
         return {"ok": True, "message": "Focus mode ended."}
 
+    def request_end(self, reason):
+        """Third way to end a strict session: give Jarvis a genuine reason and the AI decides. Returns {ok, reply}."""
+        s = self.session
+        if not s:
+            return {"ok": True, "reply": "Focus mode isn't on."}
+        if not s["strict"]:
+            self.finish("Focus mode ended early.")
+            return {"ok": True, "reply": "Focus mode ended."}
+        wait = self.denied_until.get("end", 0) - time.time()
+        if wait > 0:
+            return {"ok": False, "reply": f"You asked just now. Try again in {int(wait)} seconds, or use your passkey or the puzzle."}
+        reason = (reason or "").strip()
+        if len(reason.split()) < 4:
+            return {"ok": False, "reply": "Tell me why you want to stop: what did you finish, or what came up?"}
+        verdict = {}
+        if self.judge:
+            try:
+                from . import ai
+                verdict = ai.parse_json(self.judge(END_SYSTEM, f"Their reason for ending focus mode: {reason}")) or {}
+            except Exception:
+                log.exception("judge failed")
+        if not verdict.get("approve"):
+            self.denied_until["end"] = time.time() + DENY_COOLDOWN
+            return {"ok": False, "reply": str(verdict.get("reply") or "That doesn't sound like a reason to stop. You can also use your passkey or the puzzle.")[:200]}
+        self.finish("Focus mode ended: " + reason[:80])
+        return {"ok": True, "reply": str(verdict.get("reply") or "Okay, focus mode is off. Nice work.")[:200]}
+
     def set_passkey(self, new, old=None):
         if self.session and self.session["strict"] and not (old and check_passkey(old, settings.get("focus_passkey") or "")):
             return {"ok": False, "error": "Strict focus is on: you can't change the passkey now."}
@@ -455,10 +583,21 @@ class Focus:
             return
         _dpi_aware()
         now = time.time()
+        if s.get("toasts_before") is not None and now - getattr(self, "_toast_scan", 0) > 45:     # apps that notified for the first time since
+            self._toast_scan = now
+            try:
+                pause_app_toasts()
+            except Exception:
+                log.exception("per-app notifications")
         wins = win._windows()
         for hwnd, title, exe, pid in wins:                      # programs
-            if not self.app_blocked(exe):
-                continue
+            if self.pwa_blocked(exe, title):
+                exe = title                                     # an installed web app such as Instagram in Edge: close just that window
+            elif not self.app_blocked(exe):
+                # Microsoft Store apps (the Instagram app, for one) all run as "ApplicationFrameHost": the window title is their name
+                if not (exe.lower().startswith("applicationframehost") and title and self.app_blocked(title)):
+                    continue
+                exe = title
             first = self._first_close.setdefault(hwnd, now)
             if now - self._cool.get(("app", hwnd), 0) > 4:
                 self._cool[("app", hwnd)] = now
@@ -467,7 +606,11 @@ class Focus:
                 self._announce(f"app:{exe}", exe, "app")
             elif now - first > 12 and s["mode"] == "block":          # a listed app that ignored the polite close
                 try:
-                    psutil.Process(pid).terminate()
+                    p = psutil.Process(pid)
+                    pn = re.sub(r"\.exe$", "", p.name().lower())
+                    if pn.startswith("applicationframehost") or pn in BROWSERS:    # never kill the shared Store-app host or a whole browser
+                        continue
+                    p.terminate()
                 except psutil.Error:
                     pass
         live = {w[0] for w in wins}

@@ -115,13 +115,29 @@ class Jarvis:
     # ---------- focus mode and the Discord assistant go together
     def _focus_started(self):
         """Focus mode switches the JARVIS bot on (if you asked for that and it isn't already on); it is switched off again afterwards."""
-        if not settings.get("focus_discord_assistant", True) or settings.get("discord_assistant_enabled"):
+        if not settings.get("focus_discord_assistant", True) or not config.get_secret("discord_bot_token"):
             return
-        if not config.get_secret("discord_bot_token"):
+        if not settings.get("discord_assistant_enabled"):
+            settings.update({"discord_assistant_enabled": True, "discord_assistant_auto": True})
+            self.dc_assistant.start()
+            self.store.log("discord", "Discord assistant switched on by focus mode")
+        if settings.get("focus_tell_friends", True):
+            s = self.focus.session or {}
+            minutes = max(1, round((s.get("ends_at", time.time()) - s.get("started", time.time())) / 60)) if s else int(settings.get("focus_minutes") or 45)
+            threading.Thread(target=self._tell_friends, args=(minutes,), daemon=True, name="tell-friends").start()
+
+    def _tell_friends(self, minutes):
+        """The JARVIS bot messages your saved friends that you're studying and how to reach it; you get a summary card."""
+        try:
+            res = self.dc_assistant.announce_study(minutes)
+        except Exception:
+            log.exception("study announcement")
             return
-        settings.update({"discord_assistant_enabled": True, "discord_assistant_auto": True})
-        self.dc_assistant.start()
-        self.store.log("discord", "Discord assistant switched on by focus mode")
+        from .discord_assistant import announcement_summary
+        text = announcement_summary(res)
+        if text:
+            self.notify(text)
+        self.store.log("discord", f"Study-mode announcement: sent {len(res['sent'])}, skipped {len(res['skipped'])}")
 
     def _focus_finished(self):
         if settings.get("discord_assistant_auto"):
@@ -1033,6 +1049,16 @@ class Api:
         ok, msg = self._j.dc_assistant.answer(text, pid=int(pid))
         return {"ok": ok, "message": msg, **self.dc_assistant_status()}
 
+    def dc_announce_study(self, minutes=None):
+        """Tell your saved Discord friends you're studying right now (the same message focus mode sends), without starting focus mode."""
+        if not config.get_secret("discord_bot_token"):
+            return {"ok": False, "message": "Add your bot token first."}
+        if not self._j.dc_assistant.connected:
+            if not settings.get("discord_assistant_enabled"):
+                return {"ok": False, "message": "Switch on 'Let my JARVIS bot answer friends' first, so /jarvis can answer them."}
+        threading.Thread(target=self._j._tell_friends, args=(int(minutes or settings.get("focus_minutes") or 45),), daemon=True).start()
+        return {"ok": True, "message": "Telling your friends now. I'll show you who got it."}
+
     def dc_assistant_handover(self, friend=None):
         n = self._j.dc_assistant.hand_over(friend)
         return {"ok": True, "message": f"I'll stay quiet with {n} {'person' if n == 1 else 'people'} for 2 hours.", **self.dc_assistant_status()}
@@ -1040,9 +1066,21 @@ class Api:
     def discord_contacts(self):
         return discord.contacts()
 
-    def discord_save_contact(self, nick, name, user_id=""):
+    def discord_set_id(self, nick, user_id):
         try:
-            return {"ok": True, "contacts": discord.save_contact(nick, name, user_id)}
+            return {"ok": True, "contacts": discord.set_id(nick, user_id)}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    def discord_set_note(self, nick, note):
+        try:
+            return {"ok": True, "contacts": discord.set_note(nick, note)}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    def discord_save_contact(self, nick, name, user_id="", note=None):
+        try:
+            return {"ok": True, "contacts": discord.save_contact(nick, name, user_id, note)}
         except ValueError as e:
             return {"ok": False, "error": str(e)}
 

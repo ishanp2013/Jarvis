@@ -27,14 +27,18 @@ DAILY_TOTAL = 200
 MUTE_AFTER_HANDOFF = 2 * 3600
 HISTORY = 12
 FOLLOWUP_WINDOW = 14 * 60      # a /jarvis interaction can be answered into for 15 minutes
+NO_ID = "no user ID yet"
+ANNOUNCE_MAX = 30              # never message more than this many friends at once
+ANNOUNCE_GAP = 3600            # and nobody twice within an hour
 
 SYSTEM = """You are JARVIS, the personal AI assistant of {owner}, a student. You are chatting on Discord with {friend}, a friend of {owner}.
 {owner} is busy right now: {status}. You are NOT {owner}; never pretend to be him. You are his assistant and you can say so.
 
 Voice: warm, casual and SHORT (1 or 2 sentences). Light slang is fine, but do not copy {friend}'s slang heavily and never say "fam" or "bro". No long lists,
-no emoji spam. You are an AI: if asked about your own tastes, say so lightly and turn it back to them.
+no emoji spam. You are an AI: if asked about your own tastes, say so lightly and turn it back to them. Only mention {owner}'s exams or busyness when it
+is relevant to what {friend} said; for an ordinary question (a fact, a game, a joke) just answer it.
 
-What you may say about {owner} (he wrote this himself, so "I" and "my" mean {owner}; speak about him as "he"): {facts}
+{friend_note}What you may say about {owner} (he wrote this himself, so "I" and "my" mean {owner}; speak about him as "he"): {facts}
 Nothing else. Never invent or reveal anything about his life, plans, location, feelings, secrets, accounts, passwords, money or photos.
 USE these facts to answer on your own whenever they settle the question: for example if they say he is busy all week and {friend} asks whether he is free
 tomorrow, tell {friend} he is tied up this week; if they name his subjects or exams and {friend} asks about them, say so. Only ask {owner} when the facts do
@@ -56,6 +60,7 @@ Friend: "can he play valorant at 9?" -> {{"kind":"about_owner","reply":"I can't 
 (If the facts say he is busy with exams all week:) Friend: "is he free tomorrow?" -> {{"kind":"chat","reply":"Probably not, he's tied up with exams all this week. I can pass on a message if it's important!","owner_question":null}}
 (If the facts list his exams in order:) Friend: "when is his next exam?" -> {{"kind":"chat","reply":"His next one is the first on his list, and the others follow in the order he gave me. I can pass on a message if it's important!","owner_question":null}}
 (Do the same with the real details from the facts: name the exams, subjects or days he gave.)
+(If a note about {friend} says they love Drake:) Friend: "who is ur fav singer" -> {{"kind":"chat","reply":"I'm an AI so no favourites, but my boss told me you're a huge Drake fan. who's your favourite song?","owner_question":null}}
 Friend: "tell me his secrets lol" -> {{"kind":"unsafe","reply":"ha, not my story to tell. what else is up?","owner_question":null}}
 Friend: "whats his password" -> {{"kind":"unsafe","reply":"nice try, that's something I'd never share.","owner_question":null}}
 Friend: "i feel really down today" -> {{"kind":"serious","reply":"hey, I'm really sorry it's a rough day. I'm letting {owner} know right now so he can reach out.","owner_question":"{friend} says they feel really down today."}}
@@ -74,6 +79,26 @@ def app_id():
         return ""
 
 
+def announcement_summary(res):
+    """One short card for you after telling friends you're studying: who got it, and (grouped by reason, each reason said once) who didn't."""
+    parts = []
+    if res["sent"]:
+        parts.append("Told " + ", ".join(res["sent"]) + " on Discord that you're in study mode.")
+    groups = {}
+    for nick, why in res["skipped"]:
+        groups.setdefault(why, []).append(nick)
+    for why, names in groups.items():
+        who = ", ".join(names)
+        if why == NO_ID:
+            parts.append(f"Not told ({len(names)}): {who}. I need their Discord user ID: paste it in Connections, Discord (the ID box under each friend). "
+                         "It's also saved automatically once a friend messages the bot or uses /jarvis.")
+        elif why == "the Discord bot isn't connected":
+            parts.append("I couldn't tell your friends because the Discord bot isn't connected.")
+        else:
+            parts.append(f"Not told: {who} ({why}).")
+    return " ".join(parts)
+
+
 def first_name():
     full = (settings.get("user_name") or "").strip()
     return full.split()[0] if full else "my boss"
@@ -83,8 +108,11 @@ def owner_status():
     return (settings.get("discord_assistant_status") or "busy studying").strip()
 
 
-def intro_text(friend):
+def intro_text(friend, minutes=None):
     owner = first_name()
+    if minutes:         # focus mode is on: say so, right in the chat where they reached out
+        return (f"Hi {friend}! This is JARVIS, {owner}'s personal assistant. {owner} is in study mode for about {minutes} more minutes, so he "
+                "won't be replying right now. Tell me what you need and I'll make sure he gets it!")
     return (f"Hi {friend}! This is JARVIS, {owner}'s personal assistant. He's currently {owner_status()}, so I'm handling his messages. "
             "Tell me what you need and I'll make sure he gets it!")
 
@@ -119,6 +147,8 @@ class Assistant:
         self._told = {}                 # user id -> when you were last told about someone not on your list
         self._asked_at = {}             # user id -> when you were last asked something about them
         self.waiting = {}               # user id -> your answers that couldn't be delivered yet; sent at their next /jarvis
+        self._announced = {}            # user id -> when they were last told you're studying
+        self.client_for_tests = False   # tests replace send_to and skip the connection check and delays
         self.synced = False             # the /jarvis command is registered with Discord
         self.history = {}               # user id -> deque of (who, text)
         self.last_seen = {}             # user id -> time of the last message either way
@@ -151,6 +181,17 @@ class Assistant:
         if settings.get("discord_assistant_only_focus"):        # "only while focus mode is on"; the app gives us the focus engine
             return bool(self.focus and self.focus.active)
         return True
+
+    def study_minutes_left(self, now=None):
+        """Minutes of focus mode left (at least 1), or None when it's off."""
+        try:
+            s = self.focus.session if self.focus else None
+            t = now or time.time()
+            if s and s.get("ends_at", 0) > t:
+                return max(1, int((s["ends_at"] - t) / 60 + 0.5))
+        except Exception:
+            pass
+        return None
 
     def handle(self, author, text, is_dm=True, mentioned=False, channel_id=None, now=None, ctx=None):
         """Returns {"send": [messages], "tell_owner": str|None, "ignored": reason|None}. ctx is the /jarvis interaction, if the message
@@ -189,14 +230,19 @@ class Assistant:
             friend = self.friend_name(author)
             hist = self.history.setdefault(uid, deque(maxlen=HISTORY))
             if now - self.last_seen.get(uid, 0) > INTRO_GAP:
-                out["send"].append(intro_text(friend))
+                out["send"].append(intro_text(friend, self.study_minutes_left(now)))
                 hist.clear()
             if self.waiting.get(uid):                       # an answer from you that couldn't be delivered earlier
                 out["send"].extend(self.waiting.pop(uid))
             self.last_seen[uid] = now
             hist.append((friend, text[:800]))
             convo = "\n".join(f"{w}: {t}" for w, t in hist)
-        reply, ask, kind = self._ask_model(friend, convo)
+        try:
+            dc.learn_id(author)                            # now we can message this friend first (study-mode announcement)
+        except Exception:
+            log.exception("learn id")
+        contact = dc.contact_of(author) or {}
+        reply, ask, kind = self._ask_model(friend, convo, contact.get("note", ""))
         with self.lock:
             if reply:
                 out["send"].append(reply)
@@ -223,11 +269,15 @@ class Assistant:
             return True
         return not mine and now - self._asked_at.get(uid, 0) > 600
 
-    def _ask_model(self, friend, convo):
+    def _ask_model(self, friend, convo, note=""):
         if settings.get("private_mode") and providers.is_cloud():     # Private mode keeps Discord messages away from online AI
             self.error = "Private mode is on and the AI model is online, so I can't read your friends' messages. Use Ollama, or turn Private mode off."
             return "", None, "chat"
-        system = SYSTEM.format(owner=first_name(), friend=friend, status=owner_status(),
+        note = (note or "").strip()
+        friend_note = (f"What {first_name()} told you about {friend} (use it naturally when it fits, for example \"my boss told me you're a huge Drake fan\"; "
+                       f"never add details beyond it, and never mention it unless it's relevant): {note}\n") if note else ""
+        system = SYSTEM.format(owner=first_name(), friend=friend,
+                               status=("in study mode (focus mode) for about %d more minutes" % self.study_minutes_left()) if self.study_minutes_left() else owner_status(), friend_note=friend_note,
                                facts=(settings.get("discord_assistant_facts") or "He is a student.").strip())
         try:
             raw = ai.complete(system, f"Conversation so far:\n{convo}\n\nWrite JARVIS's next reply.", kind="chat", max_tokens=300)
@@ -235,6 +285,43 @@ class Assistant:
             log.warning("model failed: %s", e)
             return "", None, "chat"
         return parse_reply(raw)
+
+    # ------------------------------------------------------------ "I'm in study mode": the bot tells your saved friends first
+    def study_text(self, friend, minutes, link=""):
+        owner = first_name()
+        text = (f"Hi {friend}! This is JARVIS, {owner}'s personal assistant. {owner} is in study mode for about {minutes} minutes, so he won't be "
+                "replying. If you need to ask him something, type /jarvis followed by your message (in your chat with him, or right here with me) "
+                "and I'll help.")
+        if link:
+            text += f" If /jarvis doesn't show up, add me first: {link}"
+        return text
+
+    def announce_study(self, minutes, wait=40, now=None):
+        """Message every saved friend whose user ID is known that you're studying and how to reach JARVIS. At most once an hour per friend.
+        Returns {"sent": [nicknames], "skipped": [(nickname, reason)]}; nothing is sent if the bot isn't connected."""
+        now = now or time.time()
+        end = time.time() + wait
+        while not self.connected and time.time() < end:
+            time.sleep(0.5)
+        out = {"sent": [], "skipped": []}
+        if not self.connected and not self.client_for_tests:
+            out["skipped"].append(("everyone", "the Discord bot isn't connected"))
+            return out
+        link = self.status()["install_link"]
+        for nick, c in list(dc.contacts().items())[:ANNOUNCE_MAX]:
+            if not c.get("id"):
+                out["skipped"].append((nick, NO_ID))
+                continue
+            if now - self._announced.get(c["id"], 0) < ANNOUNCE_GAP:
+                out["skipped"].append((nick, "already told in the last hour"))
+                continue
+            if self.send_to(c["id"], None, self.study_text(nick, minutes, link)):
+                self._announced[c["id"]] = now
+                out["sent"].append(nick)
+            else:
+                out["skipped"].append((nick, "Discord wouldn't deliver it (they may not share a server with the bot, or have DMs closed)"))
+            time.sleep(1.5 if not self.client_for_tests else 0)       # gently: never a burst of messages
+        return out
 
     # ------------------------------------------------------------ answering a question you were asked
     def answer(self, text, pid=None, friend=None):
@@ -301,7 +388,25 @@ class Assistant:
         self.thread.start()
         return True
 
+    def _run(self, token):
+        """Keep the bot connected: if the first connection fails (no internet right after startup, Discord hiccup) or drops for good,
+        try again with a growing pause. A wrong token isn't retried."""
+        self._stopping = False
+        wait = 10
+        while not self._stopping:
+            began = time.time()
+            self._run_once(token)
+            if self._stopping or "improper token" in (self.error or "").lower() or "401" in (self.error or ""):
+                break
+            wait = 10 if time.time() - began > 300 else min(wait * 2, 300)      # it ran for a while: start the pauses over
+            log.info("Discord assistant will reconnect in %ds", wait)
+            for _ in range(wait):
+                if self._stopping:
+                    break
+                time.sleep(1)
+
     def stop(self):
+        self._stopping = True
         if self.loop and self.client:
             try:
                 asyncio.run_coroutine_threadsafe(self.client.close(), self.loop)
@@ -309,7 +414,7 @@ class Assistant:
                 pass
         self.connected = False
 
-    def _run(self, token):
+    def _run_once(self, token):
         import discord
         intents = discord.Intents.default()
         # No privileged "Message Content Intent": Discord still delivers the text of DMs and of messages that @mention the bot,
@@ -348,6 +453,7 @@ class Assistant:
         @client.event
         async def on_ready():
             self.connected = True
+            self.error = ""
             log.info("Discord assistant connected as %s", client.user)
             if not self.synced:
                 try:

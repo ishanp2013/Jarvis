@@ -69,7 +69,13 @@ def read_channel(name_or_id, limit=20):
 def contacts():
     """{"Zoro": {"name": "xX_z0r0_Xx", "id": ""}}: the nickname you say, the name Discord shows, and (optional) the user ID."""
     book = settings.get("discord_contacts") or {}
-    return {k: ({"name": v, "id": ""} if isinstance(v, str) else dict(v)) for k, v in book.items()}
+    out = {}
+    for k, v in book.items():
+        c = {"name": v, "id": ""} if isinstance(v, str) else dict(v)
+        c.setdefault("id", "")
+        c.setdefault("note", "")                 # what you told Jarvis about this friend (it may mention it to them)
+        out[k] = c
+    return out
 
 
 def _norm(s):
@@ -83,6 +89,25 @@ def contact_nick(author):
                                                                       (_norm(author.get("username")), _norm(author.get("global_name")))):
             return nick
     return None
+
+
+def learn_id(author):
+    """When a saved friend talks to the bot, remember their user ID (needed to message them first, e.g. 'I'm in study mode')."""
+    nick = contact_nick(author)
+    if not nick or not author.get("id"):
+        return False
+    book = contacts()
+    if str(book[nick].get("id") or "") == str(author["id"]):
+        return False
+    book[nick]["id"] = str(author["id"])
+    settings.update({"discord_contacts": book})
+    return True
+
+
+def contact_of(author):
+    """The saved contact (name, id, note) for a Discord author, matched like contact_nick, else None."""
+    nick = contact_nick(author)
+    return contacts()[nick] if nick else None
 
 
 def nickname_for(author):
@@ -101,13 +126,42 @@ def find_contact(text):
     return (lowered[close[0]], book[lowered[close[0]]]) if close else (None, None)
 
 
-def save_contact(nick, name, user_id=""):
+def _clean_note(note):
+    return re.sub(r"\s+", " ", str(note or "")).strip()[:300]
+
+
+def save_contact(nick, name, user_id="", note=None):
+    """Add or replace a friend. note=None keeps the note already saved for that nickname (so re-adding to fix a name never loses it)."""
     nick, name = (nick or "").strip(), (name or "").strip()
     if not nick or not name:
         raise ValueError("Give a nickname you can say, and the name Discord shows for them.")
     uid = re.sub(r"\D", "", user_id or "")
     book = contacts()
-    book[nick] = {"name": name, "id": uid}
+    kept = book.get(nick, {}).get("note", "")
+    book[nick] = {"name": name, "id": uid or book.get(nick, {}).get("id", ""), "note": kept if note is None else _clean_note(note)}
+    settings.update({"discord_contacts": book})
+    return book
+
+
+def set_note(nick, note):
+    """Change just one friend's note (the box under their name in Connections). Returns the whole book."""
+    book = contacts()
+    if nick not in book:
+        raise ValueError("That friend isn't in your list.")
+    book[nick]["note"] = _clean_note(note)
+    settings.update({"discord_contacts": book})
+    return book
+
+
+def set_id(nick, user_id):
+    """Change just one friend's Discord user ID (the box in their row). An empty value clears it. Returns the whole book."""
+    book = contacts()
+    if nick not in book:
+        raise ValueError("That friend isn't in your list.")
+    digits = re.sub(r"\D", "", user_id or "")
+    if digits and not 15 <= len(digits) <= 22:
+        raise ValueError("A Discord user ID is a long number (about 18 digits). In Discord: Settings, Advanced, Developer Mode, then right-click the friend, Copy User ID.")
+    book[nick]["id"] = digits
     settings.update({"discord_contacts": book})
     return book
 

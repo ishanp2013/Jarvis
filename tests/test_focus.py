@@ -86,8 +86,59 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(f.site_blocked("www.youtube.com") or f.site_blocked("youtube.com"))
         self.assertTrue(f.site_blocked("m.youtube.com"))
         self.assertTrue(f.site_blocked("veck.io"))
+        self.assertTrue(f.site_blocked("www.instagram.com"))         # "Instagram" in the app list also covers the website
         self.assertFalse(f.site_blocked("wikipedia.org"))
         self.assertFalse(f.site_blocked("127.0.0.1"))               # Jarvis's own block page is always reachable
+
+    def test_a_website_installed_as_an_app_is_closed(self):
+        f, _ = make_focus()
+        f.start(30)
+        self.assertTrue(f.pwa_blocked("msedge", "Instagram"))
+        self.assertFalse(f.pwa_blocked("msedge", "Instagram - Microsoft Edge"))   # a normal tab is judged by its address instead
+        self.assertFalse(f.pwa_blocked("msedge", "Wikipedia"))
+        self.assertFalse(f.pwa_blocked("notepad", "Instagram"))
+
+    def test_strict_mode_can_be_ended_with_a_real_reason(self):
+        f, _ = make_focus()
+        f.start(30)
+        self.assertFalse(f.request_end("stop")["ok"])                       # too short: asks for the reason, never reaches the AI
+        f.judge = lambda s, p: '{"approve": false, "reply": "Not a reason."}'
+        self.assertFalse(f.request_end("i am bored and want to play games")["ok"])
+        self.assertTrue(f.active if hasattr(f, "active") else f.session)
+        self.assertFalse(f.request_end("i am bored and want to play games")["ok"])   # cooling down
+        f.denied_until.clear()
+        f.judge = lambda s, p: '{"approve": true, "reply": "Nice work."}'
+        self.assertTrue(f.request_end("i finished my chemistry assignment")["ok"])
+        self.assertIsNone(f.session)
+
+    def test_app_notifications_are_paused_and_put_back(self):
+        import winreg
+        root = r"Software\JarvisTestNotifications"
+        for name, val in (("a.chrome", 1), ("b.discord", None), ("c.already.off", 0)):
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, root + "\\" + name) as k:
+                if val is not None:
+                    winreg.SetValueEx(k, "Enabled", 0, winreg.REG_DWORD, val)
+
+        def enabled(name):
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, root + "\\" + name) as k:
+                try:
+                    return winreg.QueryValueEx(k, "Enabled")[0]
+                except OSError:
+                    return None
+        try:
+            f, _ = make_focus(focus_app_toasts_off=[])
+            mock.patch.object(settings, "update", side_effect=lambda d: settings._data.update(d)).start()     # let it remember what it switched off
+            with mock.patch.object(focus, "APP_TOAST_KEY", root):
+                self.assertEqual(focus.pause_app_toasts(), 2)
+                self.assertEqual((enabled("a.chrome"), enabled("b.discord"), enabled("c.already.off")), (0, 0, 0))
+                self.assertEqual(focus.pause_app_toasts(), 0)                       # nothing new
+                focus.resume_app_toasts()
+                self.assertEqual((enabled("a.chrome"), enabled("b.discord")), (1, 1))
+                self.assertEqual(enabled("c.already.off"), 0)                       # it was off before: left alone
+        finally:
+            for name in ("a.chrome", "b.discord", "c.already.off"):
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, root + "\\" + name)
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, root)
 
     def test_allow_only_mode(self):
         f, _ = make_focus(focus_mode="allow")

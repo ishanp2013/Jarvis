@@ -1,5 +1,9 @@
 # J.A.R.V.I.S
 
+> **Made by a 13-year-old.** Every feature here was built and tested by one teenager, one idea at a time.
+
+![The Jarvis dashboard: the Today briefing, your team of agents and the gold hologram orb](docs/screenshots/today.png)
+
 A personal AI assistant for Windows 11, in the spirit of Iron Man's Jarvis. Say **"Hey Jarvis"** and talk naturally. Jarvis can:
 - run your laptop, play your music and read your email
 - control your Android phone
@@ -13,6 +17,17 @@ A personal AI assistant for Windows 11, in the spirit of Iron Man's Jarvis. Say 
 A gold hologram orb animates as it speaks.
 
 Jarvis runs in the background, starts with Windows and is reachable from your phone anywhere through a private network. It's built to stay light on a mid-range laptop (developed on an Intel Core i7-14650HX). Wake word and speech recognition run on your PC, and common commands work with no AI and no internet.
+
+---
+
+## Screenshots
+
+The dashboard has a tab for each part of Jarvis. The names and school items in these pictures are examples.
+
+| | |
+|---|---|
+| ![Team: chat with Jarvis and his specialists](docs/screenshots/team.png)<br>**Team:** talk to Jarvis or any specialist | ![Focus mode: block lists and strict mode](docs/screenshots/focus.png)<br>**Focus mode:** block distractions, strict if you want |
+| ![Settings: name, personality and how you talk to Jarvis](docs/screenshots/settings.png)<br>**Settings:** name, personality, wake word | ![Today: briefing, tasks, messages and schedule](docs/screenshots/today.png)<br>**Today:** what needs you, at a glance |
 
 ---
 
@@ -339,7 +354,8 @@ Discord names like `xX_z0r0_Xx` are hard to say, so give each friend a nickname.
 2. **Nickname you say:** for example `Zoro`.
 3. **Their Discord name, exactly:** their username (the part after the `@`) or their display name, copied exactly.
 4. **User ID (optional, makes matching exact):** in Discord turn on **Settings → Advanced → Developer Mode**, right-click the friend, and choose **Copy User ID**.
-5. Press **Add**.
+5. **A short note about them (optional):** for example `huge Drake fan, plays Valorant, in my class`. Your assistant may use it naturally when chatting with **that friend only** ("my boss told me you're a huge Drake fan"). It never adds details beyond the note, and never shows one friend's note to another.
+6. Press **Add**. Every friend then appears in the list with their **own note box, always showing what's saved**. Change a note any time by typing in it and clicking away (it saves by itself, and says "Note saved."). To fix a friend's name or ID, press **Edit name / ID**, change it and press **Add**: their note is kept.
 
 What you can then say:
 - **"Open my chat with Zoro on Discord"** opens that chat in the Discord app (using its Ctrl+K search).
@@ -350,7 +366,7 @@ What you can then say:
 The bot replies as **your personal assistant** (it never pretends to be you), using your own AI model.
 1. **Connections → Discord → Your JARVIS assistant on Discord**.
 2. **What I'm up to:** what it tells friends, for example "busy studying for tomorrow's math exam".
-3. **The only things it may say about me:** write facts in your own words (exam dates, subjects, what you're doing this week). It uses these to **answer on its own** ("is he free tomorrow?" → "he's tied up with exams all week"), and asks you only about things the facts don't cover. Anything not written here is never shared.
+3. **The only things it may say about me:** write facts in the **third person** ("He has a science exam on Wednesday. He is busy all this week.") with real days and names (exam dates, subjects, what you're doing this week). It uses these to **answer on its own** ("is he free tomorrow?" → "he's tied up with exams all week"), and asks you only about things the facts don't cover. Anything not written here is never shared.
 4. **Who can talk to it:** *only friends saved under Friends' nicknames* (recommended), or anyone who messages the bot.
 5. Optional: **Only while focus mode is on**.
 6. Tick **Let my JARVIS bot answer friends**. The status line should say it's connected.
@@ -359,6 +375,7 @@ What it does:
 - It introduces itself first ("Hi! This is JARVIS, <your name>'s personal assistant. He's busy studying…"), then chats in short, casual messages.
 - It refuses secrets and passwords, refuses to impersonate you, never agrees to plans, favours or payments for you, and is kind and tells you right away if a friend seems upset.
 - **When it needs you:** it tells your friend it'll check, then asks you **by voice and as a card in this section**. Answer by saying **"tell him yes, 8 works"** (or type it in the card). Jarvis passes your answer on in its own voice. Say **"I'll talk to Zoro myself"** and it stays quiet with that friend for 2 hours. Say **"stop answering on Discord"** to switch it off.
+- **Study-mode announcement:** when you start [Focus mode](#focus-mode-study--do-not-disturb), the bot messages each saved friend: "Hi Zoro! This is JARVIS, <you>'s personal assistant. <you> is in study mode for about 45 minutes, so he won't be replying. If you need to ask him something, type /jarvis followed by your message…". Turn it off with the **"When it starts, the bot tells my saved Discord friends…"** tick in the Focus tab, or send it yourself any time with **Tell them now**. A bot can only message someone by their **user ID**, so friends without one are skipped (Jarvis tells you who). Jarvis saves a friend's ID automatically the first time they message the bot or use `/jarvis`, or you can paste it into the **user ID box under that friend** in Connections → Discord (it saves when you click away). Nobody is told twice within an hour, at most 30 friends at a time, with a pause between messages. Friends who share no server with the bot, or who have DMs closed, can't be reached, and Jarvis reports that too.
 - It won't spam: one waiting question per friend, a few seconds between replies, and 60 replies a day per friend.
 - With **Private mode** on, it only works with a local AI model (Ollama), because it reads your friends' messages.
 

@@ -157,6 +157,7 @@
         <label class="check"><input type="checkbox" id="focus-strict"> Strict: to use something blocked I must give a real reason (Jarvis checks it), and I need my passkey or the long puzzle to end early</label>
         <label class="check"><input type="checkbox" id="focus-toasts"> Pause Windows notifications while it's on</label>
         <label class="check"><input type="checkbox" data-set="focus_discord_assistant"> Let my JARVIS bot answer friends on Discord while it's on (set it up under Connections, Discord)</label>
+        <label class="check"><input type="checkbox" data-set="focus_tell_friends"> When it starts, the bot tells my saved Discord friends I'm in study mode and to use /jarvis (once an hour at most per friend)</label>
         <div class="row"><span class="muted" id="focus-hint"></span><button id="focus-start">Start focus mode</button></div>
       </div>
 
@@ -187,8 +188,8 @@
       <label>Apps (one per line) <textarea id="fl-allow_apps" rows="3" placeholder="Word&#10;Notepad"></textarea></label>
       <label>Websites (one per line) <textarea id="fl-allow_sites" rows="4"></textarea></label>
       <div class="row"><input id="fa-allow" placeholder="Paste a website link to allow" spellcheck="false"><button class="small" id="fa-allow-btn">Add</button></div>
-      <div class="row"><select id="fa-app"><option value="">Pick a running app to add…</option></select>
-        <span><button class="small" id="fa-app-block">Block it</button> <button class="small" id="fa-app-allow">Allow it</button></span></div>
+      <select id="fa-app" style="width:100%;min-width:0;text-overflow:ellipsis"><option value="">Pick a running app to add…</option></select>
+      <div class="row" style="justify-content:flex-end"><button class="small" id="fa-app-block">Block it</button> <button class="small" id="fa-app-allow">Allow it</button></div>
 
       <h3>Passkey</h3>
       <p class="muted" id="focus-pk-state"></p>
@@ -444,6 +445,7 @@
         <p class="muted">Their Discord names are hard to say, so give each friend a nickname you can speak. Then say "message Zoro on Discord hello" or "open my chat with Zoro on Discord": Jarvis opens the chat in the Discord app and types the message for you, and <b>you press Enter to send it</b>. In channels Jarvis reads aloud, they're called by their nickname too. Optional: their user ID (Discord → Settings → Advanced → Developer Mode, then right-click them → Copy User ID) makes the match exact.</p>
         <div class="secret-row"><input id="dc-nick" placeholder="Nickname you say, e.g. Zoro"><input id="dc-name" placeholder="Their Discord name, exactly" spellcheck="false"><button class="small" id="dc-add">Add</button></div>
         <input id="dc-id" placeholder="User ID (optional)" spellcheck="false">
+        <label>A short note about them (optional) <input id="dc-note" maxlength="300" placeholder="e.g. huge Drake fan, plays Valorant, in my class"><small>Your assistant may mention it when chatting with <b>this</b> friend only ("my boss told me you're a big Drake fan"). Never shown to anyone else. After adding a friend, their note stays visible in the list below, where you can change it any time (it saves when you click away).</small></label>
         <ul id="dc-contacts"></ul>
         <h3>Your JARVIS assistant on Discord</h3>
         <p class="muted">The bot answers friends who message it, as <b>your personal assistant</b> (it never pretends to be you). Friends DM it from the bot's profile in a server you share, or @mention it in a server. It introduces itself, chats casually, only says what you allow below, and asks <b>you</b> (by voice and here) when it needs a decision. It can't see your own DMs. The bot has to share a server with each friend (invite it with the same link you used for your channels), and it's best to name it "JARVIS" in the Discord developer portal so friends recognise it.</p>
@@ -456,7 +458,8 @@
           <select id="dca-scope"><option value="contacts">Only friends saved under Friends' nicknames</option><option value="everyone">Anyone who messages the bot</option></select></label>
         <label class="check"><input type="checkbox" id="dca-focus"> Only while focus mode is on</label>
         <label>What I'm up to (it tells friends this) <input id="dca-state" placeholder="busy studying for tomorrow's math exam"></label>
-        <label>The only things it may say about me <textarea id="dca-facts" rows="3"></textarea></label>
+        <label>The only things it may say about me <textarea id="dca-facts" rows="3" placeholder="He has a science exam on Wednesday and an English exam on Thursday. He is busy all this week. He plays Valorant."></textarea><small>Write it in the third person ("He has…"), with real days and names. It answers from this on its own, and only asks you about things not covered here.</small></label>
+        <div class="row"><span class="muted">Tell my saved friends I'm studying right now (the same message focus mode sends):</span><button class="small" id="dca-announce">Tell them now</button></div>
         <div id="dca-pending"></div>
       </div>
       <div class="card">
