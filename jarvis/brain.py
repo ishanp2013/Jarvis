@@ -18,7 +18,7 @@ import uuid
 
 import httpx
 
-from . import ai, background, computer, personality, providers, team
+from . import ai, background, computer, personality, preview, providers, team
 from .config import get_secret, settings
 from .tools import (builder, codefiles, discord, files, games, github, google, home, layout, microsoft, notion, outlook_classic, routines,
                     phone, places, screen, slack, smalltalk, spotify, system, telegram, uia, vacuum, weather, web, whatsapp, youtube)
@@ -144,7 +144,7 @@ def t_spotify(what, song=""):
     return spotify.play(what if what in ("liked", "any") else "song", song)
 
 
-@tool("web_search", "Search the web (DuckDuckGo). Use for facts, current events, anything uncertain.", {"query": ("string", "search query")}, ["query"])
+@tool("web_search", "Search the web. Use for facts, current events, anything uncertain.", {"query": ("string", "search query")}, ["query"])
 def t_search(query):
     return web.search(query)
 
@@ -509,6 +509,14 @@ def t_write_code_file(project, filename, content):
 
 
 _BUILDER = [None]  # the self-editing Builder, set by the main Brain
+_BRAIN = [None]    # that Brain, for tools that need it
+
+
+@tool("check_preview", "Look at the waiting preview of a change to Jarvis yourself (not the user's screen) and answer a question "
+      "about it, such as whether something shows up. The user doesn't need to open anything.", {"question": ("string", "what to check")},
+      ["question"])
+def t_check_preview(question):
+    return _BRAIN[0].check_preview(question)
 
 
 @tool("builder_request", "Change or add something in Jarvis's own code or look (the user confirms, then sees a preview before it is applied). "
@@ -713,6 +721,7 @@ class Brain:
         self.expect_voice = lambda: None      # the app sets this so the mic opens after a question Jarvis asks on his own
         self.builder = None
         if not worker:
+            _BRAIN[0] = self
             self.builder = _BUILDER[0] = builder.Builder(store, self._builder_say, self._builder_card,
                                                          lambda: self.quit_app and self.quit_app(True))
         self.jobs = None if worker else background.Jobs(self._job_research, self._job_screen, self._job_done)
@@ -1179,6 +1188,9 @@ class Brain:
             if re.match(r"^(?:please )?undo (?:the last|your last|builder'?s last) (?:change|update|theme)$", t):
                 self._qowner = "builder"
                 return self.builder.undo_last()
+            if self._about_waiting_change(t):
+                self._qowner = "builder"
+                return self.check_preview(text)
             if change := builder.wants_change(text):
                 self._qowner = "builder"
                 return self.builder.start(change)
@@ -2140,15 +2152,69 @@ class Brain:
         good = self._vl_cache.get("or_ok")
         return ([good] if good else []) + [m for m in self._vl_cache["or"] if m != good][:5] or [current]
 
-    def _vision(self, question, address=True):
+    def _ollama_eyes(self, chosen):
+        """The chosen local model if it can see pictures, else an installed one that can."""
+        def sees(name):
+            r = httpx.post(settings["ollama_url"] + "/api/show", json={"model": name}, timeout=20)
+            return r.status_code == 200 and "vision" in (r.json().get("capabilities") or [])
+        try:
+            if sees(chosen):
+                return chosen
+            names = [m["name"] for m in httpx.get(settings["ollama_url"] + "/api/tags", timeout=20).json().get("models", [])]
+            return next((n for n in names if sees(n)), chosen)
+        except (httpx.HTTPError, ValueError, KeyError):
+            return chosen
+
+    def _about_waiting_change(self, t):
+        """True when the user asks about the preview, or can't see something that a waiting change is meant to show."""
+        if re.search(r"\bpreview\b", t):
+            return bool(re.search(r"\b(see|seeing|check|look|is there|where(?:'s| is)|missing|working)\b", t))
+        m = re.search(r"\b(?:(?:can'?t|cant|cannot|don'?t|dont|do not) (?:even |still )?(?:see|find)|where(?:'s| is| are)) "
+                      r"(?:the |any |a |my )?([a-z]{4,})", t)
+        if not m or m[1] in ("anything", "screen", "file", "files", "email", "message", "window", "that", "this", "where"):
+            return False
+        word = m[1].rstrip("s")
+        return any(word in f"{j['data'].get('request', '')} {j['data'].get('summary', '')}".lower()
+                   for j in self.store.jobs(states=("ready",), limit=50) if j["kind"] == "builder")
+
+    def check_preview(self, question):
+        """Jarvis looks at the newest waiting Builder change himself, in the background, and says what he sees."""
+        jobs = [j for j in self.store.jobs(states=("ready",), limit=50) if j["kind"] == "builder"]
+        if not jobs or not self.builder:
+            return "There's no change of mine waiting to be looked at."
+        job = max(jobs, key=lambda j: j["id"])
+        ask = (f"The user asked about {question!r}. They may not have seen it yet, so ignore what they claim and judge only from "
+               "the picture. If the thing they mention is in the picture, start with YES and say where it is. If it is not, "
+               "start with NO.")
+
+        def look():
+            said = ""
+            try:
+                for seconds, png in preview.shots(job["data"]["dir"]):
+                    said = self._vision(ask, png=png)
+                    if said.upper().startswith("YES"):      # things that move may only be there some of the time
+                        break
+                if not said:
+                    said = "I couldn't take a picture of the preview."
+                elif not said.upper().startswith("YES"):
+                    said = f"I looked a few times and didn't catch it, though something that only passes now and then can be missed. {said}"
+            except Exception as e:
+                said = f"I couldn't check the preview: {str(e)[:200]}"
+            self.builder.say(said, False)
+
+        threading.Thread(target=look, daemon=True, name="check-preview").start()
+        return "I'll look at it myself and tell you what I see. It can take a few minutes."
+
+    def _vision(self, question, address=True, png=None):
         """Screenshot the screen and ask the chosen AI model about it. Nothing is saved to disk."""
         import base64
         p = providers.current()
         if not p:
             raise RuntimeError("Looking at your screen needs an AI model. Add one in Settings.")
-        png = screen.capture()
+        what = "of my Windows screen" if png is None else "of a preview of the Jarvis app"
+        png = png or screen.capture()
         b64 = base64.b64encode(png).decode()
-        prompt = (f"This is a screenshot of my Windows screen. {question}\nAnswer in 1 to 4 short sentences, plain text, "
+        prompt = (f"This is a screenshot {what}. {question}\nAnswer in 1 to 4 short sentences, plain text, "
                   "no markdown, since your answer is spoken aloud.")
         override = (settings.get("vision_model") or "").strip()
         ai.count("chat", self.acting or "jarvis")
@@ -2170,7 +2236,7 @@ class Brain:
                 answer = " ".join(b.text for b in resp.content if b.type == "text")
             elif p["kind"] == "ollama":
                 r = httpx.post(settings["ollama_url"] + "/api/chat", timeout=300, json={
-                    "model": override or providers.model(providers.current()), "stream": False,
+                    "model": override or self._ollama_eyes(providers.model(providers.current())), "stream": False,
                     "think": bool(settings.get("ollama_think", False)),
                     "messages": [{"role": "user", "content": prompt, "images": [b64]}]})
                 r.raise_for_status()

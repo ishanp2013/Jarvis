@@ -6,6 +6,7 @@ import re
 import sys
 import threading
 import time
+import webbrowser
 from pathlib import Path
 
 import subprocess
@@ -13,7 +14,7 @@ import subprocess
 import psutil
 import webview
 
-from . import ai, autostart, config, personality, power, providers, speech, team
+from . import ai, autostart, config, personality, power, preview, providers, speech, team
 from . import brain as brain_module
 from .agent.core import Agent
 from .agent.worker import Worker
@@ -554,6 +555,19 @@ class Api:
         job = self._j.worker.queue_task(task, kind)
         return f"Preparing a {kind} for {task['title']}. I'll tell you when it's ready." if job else \
             "That's already prepared or on its way."
+
+    def builder_preview(self, approval_id):
+        """Opens a clickable preview of the change waiting on that card, in the laptop's browser."""
+        p = self._j.brain.pending.get(approval_id)
+        job = p and p["tool"] == "builder_apply" and self._j.store.job(int(p["args"]["job"]))
+        if not job:
+            return {"ok": False, "error": "That change isn't waiting any more."}
+        try:
+            url = preview.serve(preview.build(job["data"]["dir"]))
+        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+            return {"ok": False, "error": str(e)[:300]}
+        webbrowser.open(url)
+        return {"ok": True, "url": url}
 
     def open_result(self, job_id):
         """Opens a file Jarvis prepared, on the laptop (only files from Jarvis's own jobs)."""
@@ -1323,11 +1337,30 @@ def _wait_for_server(port, seconds=40):
     return False
 
 
+def _dashboard_window():
+    """Jarvis's own window if it's open. A browser tab called "Jarvis" has a window of the same name: not that one."""
+    import win32gui
+    import win32process
+    found = []
+
+    def check(hwnd, _):
+        if win32gui.GetWindowText(hwnd) == "Jarvis":
+            try:
+                if psutil.Process(win32process.GetWindowThreadProcessId(hwnd)[1]).name().lower().startswith("python"):
+                    found.append(hwnd)
+            except psutil.Error:
+                pass
+        return True
+
+    win32gui.EnumWindows(check, None)
+    return found[0] if found else 0
+
+
 def run_window(port):
     """The dashboard window: a client of the background core, starting the core first if needed."""
     import win32con
     import win32gui
-    hwnd = win32gui.FindWindow(None, "Jarvis")
+    hwnd = _dashboard_window()
     if hwnd:  # already open: bring it forward
         win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
         try:

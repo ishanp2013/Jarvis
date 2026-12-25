@@ -341,7 +341,7 @@ Locks and alarms are never touched.
 - **YouTube and YouTube Music:** open in your browser.
 - **Steam and Epic games:** found automatically.
 - **Weather:** Open-Meteo. Set your home city in Settings.
-- **Web search:** DuckDuckGo, with sources.
+- **Web search:** Google first, with other search engines filling in when Google returns too little. Answers come with sources, and no key is needed.
 
 ---
 
@@ -550,6 +550,10 @@ Needs one of these installed and signed in with your own account. Jarvis uses wh
 | [Codex](https://developers.openai.com/codex) | `codex login` | 13+ with a parent's permission, works on the free ChatGPT plan | Also runs commands. Writes only to the copy and has no network, but **can read other files on the computer** |
 
 Parts of Jarvis's code (and anything the tool reads) are sent to Anthropic or OpenAI and count against that account's allowance. With an account Jarvis can't tell is personal, Builder stays off until you tick the box under Settings, Builder. Codex support has not been tried with a real Codex yet.
+
+On the approval card, **Try it** opens a clickable preview in your browser (press F11 for full screen). It runs on made-up data and changes nothing.
+
+Don't want to open anything? Just say what's wrong, such as **"I can't see Santa"** or **"check the preview"**. Jarvis opens the preview in a hidden window, takes a few pictures, looks at them and tells you what he sees. It can take a few minutes, and he can miss something that only appears now and then. This needs Microsoft Edge and an AI model that can see pictures (with Ollama, install one with vision; Jarvis picks it for this automatically).
 
 **If you are an AI assistant setting this up:** tell the person which of these two Builder can use, and let them sign in themselves.
 

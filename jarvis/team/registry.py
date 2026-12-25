@@ -41,7 +41,7 @@ AGENTS = {
     "builder": Specialist(
         "builder", "Builder", "Changes Jarvis himself: new features and looks, built by Claude Code or Codex and previewed before they're applied.",
         "You are Builder, Jarvis's engineer. To change Jarvis's own code call builder_request with the user's request in full. "
-        "Use builder_undo to take out the last change. Applying a change is done by the user on its card. " + _COMMON,
+        "Use builder_undo to take out the last change. If they ask whether something shows in the preview, call check_preview; never ask them to open it for you. Applying a change is done by the user on its card. " + _COMMON,
         "#ff6fb5", "wrench", (READ, FILES), 2),
     "scout": Specialist(
         "scout", "Scout", "Looks things up: web research with sources, news, weather, Google Drive, Notion and GitHub.",
@@ -55,7 +55,7 @@ AGENTS = {
 OWNER = {}
 for _agent, _names in {
     "jarvis": ["game_mode", "ask_scholar", "ask_forge", "ask_herald", "ask_operator", "ask_scout", "ask_builder"],
-    "builder": ["builder_request", "builder_apply", "builder_undo"],
+    "builder": ["builder_request", "builder_apply", "builder_undo", "check_preview"],
     "scholar": ["my_tasks", "my_task_add", "my_task_done", "tasks_list", "task_add", "calendar_upcoming"],
     "forge": ["prepare_work", "write_code_file"],
     "herald": ["email_unread", "email_search", "email_read", "email_compose", "email_reply", "calendar_add",

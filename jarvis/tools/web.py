@@ -1,4 +1,4 @@
-"""Free web research: DuckDuckGo search (no key) plus readable page extraction."""
+"""Free web research: web search (Google first, no key) plus readable page extraction."""
 import ipaddress
 import re
 import socket
@@ -15,7 +15,19 @@ UA = {"User-Agent": "JarvisAssistant/1.0 (personal study assistant; https://gith
 
 def search(query, max_results=5):
     with DDGS() as d:
-        rows = list(d.text(query, max_results=max_results, safesearch="moderate"))
+        try:
+            rows = list(d.text(query, max_results=max_results, safesearch="moderate", backend="google"))
+        except Exception:                      # Google often turns automated searches away
+            rows = []
+        if len(rows) < max_results:            # top up from the other engines
+            try:
+                more = d.text(query, max_results=max_results, safesearch="moderate")
+            except Exception:
+                if not rows:
+                    raise
+                more = []
+            seen = {r.get("href") for r in rows}
+            rows = (rows + [r for r in more if r.get("href") not in seen])[:max_results]
     return [{"title": r.get("title", ""), "url": r.get("href", ""), "snippet": r.get("body", "")} for r in rows]
 
 

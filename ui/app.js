@@ -302,6 +302,16 @@ function showApproval(p) {
     const edits = {}; for (const [k, el] of Object.entries(inputs)) edits[k] = el.value;
     api.approve(p.id, edits);
   };
+  if (p.tool === "builder_apply" && api.builder_preview) {      // a phone has no builder_preview: it opens on the laptop
+    const see = document.createElement("button"); see.textContent = "Try it (opens in browser)"; see.className = "ghost";
+    see.onclick = async () => {
+      see.disabled = true; see.textContent = "Preparing…";
+      const r = await api.builder_preview(p.id);
+      if (!r.ok) toast(r.error);
+      see.disabled = false; see.textContent = "Try it (opens in browser)";
+    };
+    act.appendChild(see);
+  }
   act.append(no, yes); card.appendChild(act);
   $("#approvals").appendChild(card);
 }
@@ -499,7 +509,7 @@ async function refreshIntegrations(integ) {
     ["WhatsApp", integ.whatsapp.connected ? ["ok", S.confirm_sends ? "drafts" : "sends"] : ["muted", "off"]],
     ["Spotify", ["ok", "desktop app"]],
     ["Weather", ["ok", "Open-Meteo"]],
-    ["Web search", ["ok", "DuckDuckGo"]],
+    ["Web search", ["ok", "Google"]],
     ["ElevenLabs", integ.elevenlabs.key ? ["ok", "key saved"] : ["muted", "no key"]],
   ];
   $("#integrations").innerHTML = "";

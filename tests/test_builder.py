@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from jarvis import preview
 from jarvis.brain import TOOLS, Brain
 from jarvis.storage import Store
 from jarvis.tools import builder
@@ -139,6 +140,20 @@ class GitTests(unittest.TestCase):
         self.assertEqual(self.css(), b"something else\r\n")
 
 
+class PreviewTests(unittest.TestCase):
+    def test_the_preview_is_the_changed_page_with_made_up_data_and_no_internet(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            (Path(tmp) / "change.patch").write_bytes(b"diff --git a/ui/snow.js b/ui/snow.js\nnew file mode 100644\n"
+                                                     b"--- /dev/null\n+++ b/ui/snow.js\n@@ -0,0 +1 @@\n+// snow\n")
+            ui = preview.build(tmp)
+            self.assertTrue((ui / "snow.js").exists())
+            self.assertIn("window.jarvisApi", (ui / "demo-data.js").read_text(encoding="utf-8"))
+            page = (ui / "index.html").read_text(encoding="utf-8")
+            self.assertIn("default-src", page)
+            self.assertLess(page.index("demo-data.js"), page.index("app.js\""))
+        self.assertFalse((preview.ROOT / "ui" / "snow.js").exists())
+
+
 class CardTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -149,6 +164,21 @@ class CardTests(unittest.TestCase):
 
     def card(self):
         self.brain._request_approval("builder_apply", {"job": 7}, preview={"change": "red"}, images=[])
+
+    def test_jarvis_looks_at_the_preview_himself_when_asked_about_it(self):
+        with mock.patch.object(self.brain, "check_preview", return_value="Looking.") as look:
+            self.assertEqual(self.brain._quick("i cant see the santa in the preview"), "Looking.")
+            self.brain._quick("open the preview")
+        look.assert_called_once_with("i cant see the santa in the preview")
+
+    def test_not_seeing_something_from_a_waiting_change_also_looks(self):
+        job = self.brain.store.add_job("builder", "add santa", {"request": "add a flying santa", "summary": ""})
+        self.brain.store.update_job(job, state="ready")
+        self.assertTrue(self.brain._about_waiting_change("i cant see santa"))
+        self.assertTrue(self.brain._about_waiting_change("where is the santa"))
+        self.assertFalse(self.brain._about_waiting_change("i can't find my homework"))
+        self.brain.store.update_job(job, state="discarded")
+        self.assertFalse(self.brain._about_waiting_change("i cant see santa"))
 
     def test_saying_yes_applies(self):
         self.card()
