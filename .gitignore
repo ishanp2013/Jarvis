@@ -14,3 +14,6 @@ venv/
 .env
 *.bin
 settings.json
+
+# local Python 3.13 environment for the robot-vacuum helper
+.vacuum-venv/

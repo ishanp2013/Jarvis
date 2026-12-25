@@ -12,15 +12,16 @@ import json
 import logging
 import re
 import threading
+import time
 import urllib.parse
 import uuid
 
 import httpx
 
-from . import ai, personality, providers, team
+from . import ai, background, computer, personality, providers, team
 from .config import get_secret, settings
-from .tools import (codefiles, discord, files, games, github, google, home, layout, microsoft, notion, outlook_classic, routines,
-                    phone, screen, slack, smalltalk, spotify, system, telegram, uia, weather, web, whatsapp, youtube)
+from .tools import (builder, codefiles, discord, files, games, github, google, home, layout, microsoft, notion, outlook_classic, routines,
+                    phone, places, screen, slack, smalltalk, spotify, system, telegram, uia, vacuum, weather, web, whatsapp, youtube)
 from .tools import windows as win
 
 log = logging.getLogger("brain")
@@ -151,6 +152,15 @@ def t_search(query):
 @tool("web_news", "Search recent news articles", {"query": ("string", "topic")}, ["query"])
 def t_news(query):
     return web.news(query)
+
+
+@tool("places_search", "Find restaurants, cafes, shops and other places with STAR RATINGS and a few real reviews each (Google Places). "
+      "Use this, not web_search, whenever the user wants places with a minimum rating or wants reviews read.",
+      {"query": ("string", "what to find, e.g. 'restaurants', 'sushi', 'coffee shops'"),
+       "near": ("string", "city or area; empty = the user's home city"),
+       "min_rating": ("number", "lowest star rating wanted, e.g. 4")}, ["query"])
+def t_places(query, near="", min_rating=4):
+    return places.search(query, near or None, float(min_rating or 4))
 
 
 @tool("read_webpage", "Fetch the readable text of a web page to summarise it", {"url": ("string", "page URL")}, ["url"])
@@ -307,6 +317,30 @@ def t_launch_game(name):
     return games.launch(name) or f"No installed game matches {name}."
 
 
+@tool("use_computer", "Do a task inside any app on the computer by looking at the window and clicking and typing step by step "
+      "(e.g. 'in Notepad, type my shopping list', 'in Chrome, open the school portal', 'in Word, make the heading bold'). It runs in the "
+      "background and reports when done; the user can press Esc to stop it. Use it when no simpler tool (open_app, press_button, "
+      "play_youtube...) does the job.",
+      {"task": ("string", "what to do, in plain words, with every detail the user gave"),
+       "app": ("string", "the app to work in (e.g. notepad, chrome); empty = the window in front now")}, ["task"])
+def t_use_computer(task, app=""):
+    raise RuntimeError("use_computer is handled by the brain")  # replaced in Brain._run_tool
+
+
+# Jarvis asks the user through this card before a risky step of a screen task. The AI never sees it (see Brain._tools).
+CONFIRMED = set()
+
+
+@tool("computer_confirm", "Internal: the user's answer to a question from a screen task.",
+      {"what": ("string", "what Jarvis wants to do"), "token": ("string", "internal")}, ["what", "token"], approval="voice")
+def t_computer_confirm(what, token):
+    CONFIRMED.add(token)
+    return "Okay, carrying on."
+
+
+HIDDEN_TOOLS = {"computer_confirm"}
+
+
 @tool("look_at_screen", "Take a screenshot of the user's screen and answer a question about it (only when the user asks "
       "about their screen, a window or 'this')", {"question": ("string", "what to find out from the screen")}, ["question"])
 def t_look(question):
@@ -391,6 +425,24 @@ def t_home_control(device, action, value=None):
     return home.control(device, action, value)
 
 
+@tool("vacuum_status", "How the user's Ecovacs robot vacuum is doing: state, battery, suction and any problem")
+def t_vacuum_status():
+    return vacuum.status()
+
+
+@tool("vacuum_start", "Start the robot vacuum cleaning (the whole home, or only named rooms). Asks the user first",
+      {"rooms": ("string", "optional: room names to clean, e.g. kitchen, hallway. Leave out to clean everything")}, [], approval="voice")
+def t_vacuum_start(rooms=None):
+    return vacuum.control("clean_rooms", rooms=rooms) if rooms else vacuum.control("start")
+
+
+@tool("vacuum_control", "Control the robot vacuum: pause, resume, stop, dock (send it home to charge), find (make it beep), "
+      "fan (set suction) or rooms (list the rooms on its map)",
+      {"action": ("string", "pause|resume|stop|dock|find|fan|rooms"), "speed": ("string", "for fan: quiet|normal|max|max plus")}, ["action"])
+def t_vacuum_control(action, speed=None):
+    return vacuum.control(action, speed=speed)
+
+
 @tool("phone_find", "Ring the user's phone loudly so they can find it")
 def t_phone_ring():
     return phone.ring()
@@ -456,6 +508,26 @@ def t_write_code_file(project, filename, content):
     return codefiles.write(project, filename, content)
 
 
+_BUILDER = [None]  # the self-editing Builder, set by the main Brain
+
+
+@tool("builder_request", "Change or add something in Jarvis's own code or look (the user confirms, then sees a preview before it is applied). "
+      "Only when the user asked to change Jarvis himself", {"request": ("string", "the change, in the user's words, with all details")},
+      ["request"], approval="voice")
+def t_builder_request(request):
+    return _BUILDER[0].start(request)
+
+
+@tool("builder_apply", "Apply a change Builder has prepared", {"job": ("integer", "the change's number")}, ["job"], approval="voice")
+def t_builder_apply(job):
+    return _BUILDER[0].apply(job)
+
+
+@tool("builder_undo", "Undo the last change Builder applied to Jarvis")
+def t_builder_undo():
+    return _BUILDER[0].undo_last()
+
+
 _AGENT = [None]  # the running agent, for the task tools above
 _WORKER = [None]  # the running worker, for prepare_work
 
@@ -478,6 +550,7 @@ _ask_tool("herald", "email, WhatsApp, Discord, Slack and Telegram: reading, writ
           "adding calendar events; opening GitHub issues; adding notes to Notion")
 _ask_tool("operator", "the laptop and phone: opening, closing and arranging apps, finding files, pressing buttons, "
           "music, YouTube, games, smart home, volume, what's on screen, the clipboard, restart or shutdown")
+_ask_tool("builder", "changing Jarvis himself: a new feature, a new look or theme for his interface, or undoing such a change")
 _ask_tool("scout", "looking things up: facts, news, anything recent or uncertain, reading web pages, weather, "
           "Google Drive, Notion pages, GitHub")
 
@@ -633,8 +706,16 @@ Things the user asked you to remember:
 
 
 class Brain:
-    def __init__(self, store, emit, speak, listener_ref):
+    def __init__(self, store, emit, speak, listener_ref, worker=False):
         self.store, self.emit, self.speak = store, emit, speak
+        self.announce_lock = threading.Lock()
+        # Background tasks (several at once). A worker Brain, made for one background task, has none of its own.
+        self.expect_voice = lambda: None      # the app sets this so the mic opens after a question Jarvis asks on his own
+        self.builder = None
+        if not worker:
+            self.builder = _BUILDER[0] = builder.Builder(store, self._builder_say, self._builder_card,
+                                                         lambda: self.quit_app and self.quit_app(True))
+        self.jobs = None if worker else background.Jobs(self._job_research, self._job_screen, self._job_done)
         self.listener_ref = listener_ref  # lambda returning the Listener (mic control)
         self.pending = {}
         self.wants_reply = False  # set by _post: did the last answer ask the user something?
@@ -657,18 +738,29 @@ class Brain:
         self._reply_agent = "jarvis"
         self._working = None        # the specialist working right now, for the Team view
 
+    # ---------------- Builder (Jarvis changing his own code)
+    def _builder_say(self, text, asking):
+        if asking:
+            self.wants_reply = True
+            self.expect_voice()
+        self.announce(text, agent="builder")
+
+    def _builder_card(self, job_id, preview, images):
+        self._request_approval("builder_apply", {"job": job_id}, preview=preview, images=images)
+
     # ---------------- approvals
-    def _request_approval(self, name, args):
+    def _request_approval(self, name, args, preview=None, images=None):
         t = TOOLS[name]
         pid = uuid.uuid4().hex[:8]
-        preview = dict(args)
+        preview = dict(preview or args)
         title = {"close_app": "Close app", "email_compose": "Send email", "email_reply": "Send reply",
                  "calendar_add": "Add calendar event", "discord_post": "Post to Discord",
                  "press_risky_button": "Press a button", "whatsapp_send": "Send WhatsApp message",
                  "github_create_issue": "Open GitHub issue", "slack_post": "Post to Slack",
                  "telegram_send": "Send Telegram message", "power_laptop": "Restart or shut down the laptop",
                  "delete_file": "Delete (to the Recycle Bin)", "run_command": "Run a system command",
-                 "move_file": "Move", "copy_file": "Copy", "rename_file": "Rename"}.get(name, name)
+                 "move_file": "Move", "copy_file": "Copy", "rename_file": "Rename",
+                 "builder_request": "Change my own code", "builder_apply": "Apply this change to Jarvis"}.get(name, name)
         if name == "delete_file":
             try:
                 preview["full_path"] = str(system.resolve(args.get("path", "")))
@@ -684,6 +776,8 @@ class Brain:
             hits = win.close_target(args["name"])
             preview["windows"] = ", ".join(h[1][:40] for h in hits) or "none found"
         self.pending[pid] = {"id": pid, "tool": name, "title": title, "args": args, "preview": preview, "mode": t["approval"]}
+        if images:
+            self.pending[pid]["images"] = images
         self.emit("approval", self.pending[pid])
         self.store.log("approval", f"Requested: {title} {json.dumps(preview)[:300]}")
         return pid
@@ -709,9 +803,148 @@ class Brain:
     def reject(self, pid):
         p = self.pending.pop(pid, None)
         if p:
+            if p["tool"] == "builder_apply" and self.builder:      # a "no" to a prepared change throws it away
+                self.builder.discard(p["args"]["job"])
             self.store.log("approval", f"Cancelled: {p['title']}")
             self.emit("approval_done", {"id": pid, "result": "Cancelled"})
         return "Cancelled."
+
+    # ---------------- background tasks: research in parallel, screen control one at a time
+    def _worker(self):
+        """A second Brain with its own state, for one background task (the main Brain handles one request at a time)."""
+        return Brain(self.store, self.emit, lambda *a, **k: None, self.listener_ref, worker=True)
+
+    def run_specialist(self, name, request):
+        """Have a specialist handle a request from start to finish, with the same fall-back to backup AI models as a chat request.
+        Returns (answer, sources). For background tasks, which run on a worker Brain."""
+        self.request = request
+        names = ai.order()
+        last = None
+        for i, n in enumerate(names):
+            with providers.use(n):
+                self._tool_runs = 0
+                sources = []
+                try:
+                    out = self._delegate(name, request, sources, sender="jarvis")
+                    return str(out.get("answer") or out.get("error") or "").strip() or "I found nothing.", sources[:4]
+                except Exception as e:
+                    why = ai.failure_kind(e)
+                    if why is None:
+                        raise
+                    ai.rest(n, why)
+                    last = e
+        if last:
+            raise last
+        raise RuntimeError("No AI model is set up. Add one in Settings.")
+
+    def _job_research(self, job):
+        request = job["request"]
+        city = (settings.get("weather_place") or "").strip()
+        if city:
+            request += f"\n(The user's home city is {city}: 'near me' and 'around here' mean there.)"
+        return self._worker().run_specialist("scout", request)
+
+    def _job_screen(self, job, should_stop):
+        if self._private_cloud():
+            return False, "Private mode keeps your screen away from online AI, so I can't do that now."
+        app = job.get("app") or ""
+        hwnd, label = computer.target_window(app or None)
+        if hwnd is None and app:                    # named in the request, so no need to ask before opening it
+            win.open_app(app)
+            for _ in range(24):
+                time.sleep(0.5)
+                hwnd, label = computer.target_window(app)
+                if hwnd is not None:
+                    break
+        if hwnd is None:
+            return False, label
+        self.emit("activity", {"text": f"Working in {label[:40]}", "agent": "operator"})
+        return computer.run(
+            f"{job['request']} (in {app})" if app else job["request"], computer.WinBackend(hwnd),
+            complete=lambda system, prompt: ai.complete(system, prompt, kind="chat", max_tokens=500),
+            confirm=self._computer_confirm, progress=lambda t: self.emit("activity", {"text": t, "agent": "operator"}),
+            vision=lambda q: self._vision(q, address=False), should_stop=should_stop)
+
+    def _computer_confirm(self, sentence, timeout=180):
+        """Ask the user (a card, or a spoken yes) before a risky step of a screen task. True only if they say yes."""
+        token = uuid.uuid4().hex[:8]
+        pid = self._request_approval("computer_confirm", {"what": sentence, "token": token})
+        self.announce(f"{sentence}. Is that okay? Say yes, or press approve.", agent="operator")
+        end = time.time() + timeout
+        while time.time() < end:
+            if token in CONFIRMED:
+                CONFIRMED.discard(token)
+                return True
+            if pid not in self.pending:             # the card was answered; a yes adds the token a moment later, anything else is a no
+                time.sleep(0.8)
+                yes = token in CONFIRMED
+                CONFIRMED.discard(token)
+                return yes
+            time.sleep(0.4)
+        self.pending.pop(pid, None)
+        return False
+
+    def announce(self, text, sources=(), agent="jarvis"):
+        """Say something that wasn't a reply to a request (a background task finished, a question from one). One at a time."""
+        with self.announce_lock:
+            prev = (self._reply_agent, self.channel)
+            self._reply_agent, self.channel = agent, "jarvis"
+            try:
+                self._say(text, sources)
+            finally:
+                self._reply_agent, self.channel = prev
+
+    def _job_done(self, job):
+        self.emit("jobs", {"jobs": self.jobs.status()})
+        text = (job["result"] or "").strip()
+        agent = "scout" if job["kind"] == "research" else "operator"
+        if job["state"] == "stopped":
+            msg = f"Stopped: {job['title']}."
+        elif job["state"] == "failed":
+            msg = f"I couldn't finish {job['title']}. {text}"
+        else:
+            msg = f"{job['title']}: {text}" if job["kind"] == "research" else (text or f"Finished {job['title']}.")
+        self.store.log("job", f"{job['title']}: {job['state']}", agent)
+        self.announce(msg, job.get("sources") or (), agent=agent)
+
+    def _start_computer(self, task, app=""):
+        if not self.jobs:
+            return {"error": "Screen tasks start from the main assistant."}
+        if self._private_cloud():
+            return {"error": "Private mode keeps your screen away from online AI. Tell the user they can turn private mode off."}
+        job = self.jobs.submit("screen", task[:40], task, app)
+        self.emit("jobs", {"jobs": self.jobs.status()})
+        return {"status": "started", "note": "Working on it in the background. It reports when done; pressing Esc stops it."}
+
+    def _multitask(self, text):
+        """When one request holds several separate jobs: start the research and screen ones in the background and return
+        (what to say now, the rest of the request for normal handling). None when it isn't several jobs."""
+        tasks = background.split(text, lambda system, prompt: ai.complete(system, prompt, kind="chat", max_tokens=700))
+        bg = [t for t in tasks if t["kind"] in ("research", "screen")]
+        if len(tasks) < 2 or not bg:
+            return None
+        started = []
+        for t in bg:
+            self.jobs.submit(t["kind"], t["title"], t["request"], t["app"])
+            started.append(t["title"])
+        self.emit("jobs", {"jobs": self.jobs.status()})
+        note = f"On it. {len(started)} things are running in the background: {'; '.join(started)}. I'll tell you as each one finishes."
+        return note, " ".join(t["request"] for t in tasks if t["kind"] == "other")
+
+    def _jobs_command(self, t):
+        """'stop', 'what's running in the background': answered here when background tasks exist."""
+        if not self.jobs:
+            return None
+        if re.match(r"^(?:stop|cancel|abort)(?: (?:that|it|everything|all|the (?:task|job|tasks|jobs)|working|(?:the )?background(?: tasks?)?))?$", t) \
+                and self.jobs.active():
+            return f"Stopping {self.jobs.stop()} background task(s)."
+        if re.match(r"^(?:what(?:'s| is| are) (?:running|going on) in the background|(?:background|running) (?:tasks|jobs)|what are you (?:working on|doing))$", t):
+            rows = self.jobs.status()
+            live = [r for r in rows if r["state"] in ("queued", "running")]
+            if not live:
+                return "Nothing is running in the background."
+            return "Running now: " + "; ".join(f"{r['title']} ({r['state']})" for r in live) + "."
+        return None
 
     # ---------------- entry point
     def handle(self, text, source="voice", channel="jarvis"):
@@ -735,6 +968,14 @@ class Brain:
         stream = None
         try:
             self._qowner = "jarvis"
+            if self.jobs and channel == "jarvis" and background.looks_multitask(text):
+                if multi := self._multitask(text):          # several jobs in one request: research runs side by side in the background
+                    note, text = multi
+                    self._say(note)
+                    if not text:                              # nothing left for Jarvis to do himself
+                        self.emit("state", {"state": "idle"})
+                        return
+                    self.request = text
             reply, sources = self._quick(text), []
             if reply is None:
                 stream = self._start_stream(gen)
@@ -926,10 +1167,21 @@ class Brain:
             if p["mode"] == "voice":
                 return str(self.approve(p["id"], speak=False))
             return "For safety, please press the approve button on the card to send that."
-        if self.pending and m(r"^(no|nope|cancel|don't|stop)\b"):
+        # "stop" only silences Jarvis when the card is a prepared change: it took minutes to build, so it needs a real no
+        if self.pending and m(r"^(no|nope|cancel|don't|discard|stop)\b") and not (
+                t.startswith("stop") and list(self.pending.values())[-1]["tool"] == "builder_apply"):
             self.reject(list(self.pending)[-1])
             return "Cancelled."
 
+        if (reply := self._jobs_command(t)) is not None:
+            return reply
+        if self.builder:                  # changing Jarvis himself: only from the user's own words, so no card before building
+            if re.match(r"^(?:please )?undo (?:the last|your last|builder'?s last) (?:change|update|theme)$", t):
+                self._qowner = "builder"
+                return self.builder.undo_last()
+            if change := builder.wants_change(text):
+                self._qowner = "builder"
+                return self.builder.start(change)
         if m(r"^(stop|never ?mind|be quiet|quiet|shut up|silence|that's all|thanks?,? that's all)$"):
             return ""
         # "close yourself", "quit jarvis", "kill urself" (said in anger at the assistant): close Jarvis itself. "restart yourself": restart it.
@@ -1090,7 +1342,9 @@ class Brain:
             msgs = telegram.updates(5)
             return ("On Telegram: " + " ".join(f"{x['from']}: {x['text'][:150]}." for x in msgs)) if msgs else "No new Telegram messages."
         self._qowner = "operator"
-        if r := m(r"^(?:open|launch|start|run|fire up) (?:the )?(.+?)(?: app| application| please)?$"):
+        # "open a new tab in chrome and play 2048" is several steps, not an app called that: leave it to the AI and screen control
+        if (r := m(r"^(?:open|launch|start|run|fire up) (?:the )?(.+?)(?: app| application| please)?$")) \
+                and not re.search(r"\b(?:and|then|in|on|new tab|new window|play|type|search|click)\b", r.group(1)):
             target = r.group(1)
             if re.search(r"\.(com|org|net|io|dev|ai|co|uk|gg|tv|edu|gov)\b|^www\.", target):
                 win.open_url(target.replace(" ", ""))
@@ -1424,7 +1678,7 @@ class Brain:
         mode. With the team switched off (acting None), one AI gets every tool except the delegation ones."""
         allowed = team.tools_of(self.acting) if self.acting else None
         return [t for n, t in TOOLS.items()
-                if not (self._private_cloud() and n in PERSONAL_TOOLS)
+                if not (self._private_cloud() and n in PERSONAL_TOOLS) and n not in HIDDEN_TOOLS
                 and (n in allowed if allowed is not None else not n.startswith("ask_"))]
 
     def _auto_ok(self, name, args=None):
@@ -1464,10 +1718,15 @@ class Brain:
                 return {"error": str(e)}
         if name == "game_mode":
             return self.set_game_mode(bool(args.get("on", True))) if self.set_game_mode else {"error": "not available"}
+        if name == "use_computer":
+            self.store.log("tool", f"use_computer {json.dumps(args)[:200]}", owner)
+            return self._start_computer(str(args.get("task") or self.request), str(args.get("app") or ""))
         if name.startswith("ask_"):
             return self._delegate(name[4:], str(args.get("request") or self.request), sources)
         self.emit("activity", {"text": f"Using {name}"})
         self.store.log("tool", f"{name} {json.dumps(args)[:200]}", owner)
+        if name == "builder_apply":
+            return {"error": "Only the user can apply a change, from its card."}
         if t["approval"] and not self._auto_ok(name, args):
             self._request_approval(name, args)
             return {"status": "awaiting_user_approval", "note": "A confirmation card is shown. It runs only if the user approves."}

@@ -92,6 +92,8 @@
         <small class="muted" id="td-since"></small>
       </div>
       <div class="today-grid">
+        <section class="card"><h3>In the background</h3><ul id="td-bg" class="mini"></ul>
+          <button class="small danger" id="bg-stop">Stop all</button></section>
         <section class="card"><h3>Tasks</h3><ul id="td-tasks" class="mini"></ul></section>
         <section class="card"><h3>Messages</h3><ul id="td-messages" class="mini"></ul></section>
         <section class="card"><h3>Jarvis did</h3><ul id="td-agent" class="mini"></ul></section>
@@ -392,6 +394,10 @@
       <label class="check"><input type="checkbox" data-set="confirm_sends"> Ask before sending messages and emails</label>
       <p class="muted">With these off, Jarvis acts as soon as you ask. A send the AI starts by itself (for example while reading an email) still waits for your approval.</p>
 
+      <h3>Builder</h3>
+      <p class="muted">Say what to change, like "add a christmas theme to the UI". Claude Code or Codex (whichever is signed in) builds it in a separate copy, you see a preview, and you say yes or no. It uses the Claude account that Claude Code is signed in with, and sends it parts of Jarvis's code.</p>
+      <label class="check"><input type="checkbox" data-set="builder_account_confirmed"> I'm allowed to use that account for this (only needed for a company or school account)</label>
+
       <h3>Routines</h3>
       <ul id="routines"></ul>
 
@@ -476,6 +482,11 @@
         <label>Page for new notes (optional) <input data-set="notion_page_id" placeholder="page ID or link; empty = most recently edited shared page"></label>
         <div class="row"><span class="muted" data-status></span><button class="small danger" data-disconnect>Disconnect</button></div>
       </div>
+      <div class="card">
+        <h3>Places (restaurant ratings and reviews)</h3>
+        <p class="muted">Lets Jarvis find places with a minimum star rating and read their reviews, near your home city (Settings). Create a key in Google Cloud: enable "Places API (New)", then Credentials → Create API key (Google gives a free monthly allowance; set a budget alert to be safe).</p>
+        <label>Google Places API key <span class="secret-row"><input type="password" data-secret="google_places_key" placeholder="paste key, then Save"><button class="small" data-save-secret="google_places_key">Save</button></span></label>
+      </div>
       <div class="card" data-service="slack">
         <h3>Slack</h3>
         <p class="muted">Read and post in channels through your own Slack app's bot (api.slack.com/apps → OAuth &amp; Permissions → Bot token, with channels:read, channels:history, chat:write, users:read). Invite the bot to each channel.</p>
@@ -494,6 +505,14 @@
         <label>Server address <input data-url placeholder="http://homeassistant.local:8123"></label>
         <label>Long-lived access token <span class="secret-row"><input type="password" data-token placeholder="from your HA profile → Security"><button class="small" data-connect>Connect</button></span></label>
         <div class="row"><span class="muted" data-status></span><button class="small danger" data-disconnect>Disconnect</button></div>
+      </div>
+      <div class="card" id="vacuum-card">
+        <h3>Robot vacuum (Ecovacs Deebot)</h3>
+        <p class="muted">"Start the vacuum", "send it home", "how's the vacuum doing?", "clean the kitchen". Uses the community deebot-client library, not an official Ecovacs service, so Ecovacs could break it. Best with a <b>second Ecovacs account</b> that the robot is shared to (in the Ecovacs app), so Jarvis never logs your phone out. It needs an email and password account, not a Google or Apple sign-in. The password is kept in the Windows credential store. Starting a clean always asks first.</p>
+        <label>Ecovacs email <input id="vac-user" placeholder="account email" autocomplete="off"></label>
+        <label>Password <span class="secret-row"><input type="password" id="vac-pass" placeholder="Ecovacs password" autocomplete="off"><button class="small" id="vac-connect">Connect</button></span></label>
+        <label>Country (two letters) <input id="vac-country" maxlength="2" placeholder="ae" style="width:4em"></label>
+        <div class="row"><span class="muted" id="vac-status"></span><button class="small danger" id="vac-disconnect">Disconnect</button></div>
       </div>
       <div class="card">
         <h3>Games, YouTube and YouTube Music</h3>

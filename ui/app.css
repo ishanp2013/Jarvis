@@ -271,6 +271,12 @@ code { font: 13px Consolas, monospace; color: var(--accent-2); }
 .centre:has(.approval) .core-host { width: min(26vh, 100%); }
 .approval { width: min(580px, 96%); flex-shrink: 0; background: rgba(20, 14, 6, .95); border: 1px solid var(--warn); border-radius: 14px;
   padding: 14px; box-shadow: 0 10px 40px rgba(0, 0, 0, .6), 0 0 24px rgba(255, 184, 79, .15); animation: fadein .3s ease both; }
+.approval .shots { display: flex; gap: 8px; }
+.approval figure { margin: 8px 0; flex: 1; min-width: 0; }
+.approval figcaption { color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+.approval img { width: 100%; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .15); cursor: zoom-in; }
+.approval figure.big { position: fixed; inset: 3vh 3vw; margin: 0; z-index: 50; display: flex; flex-direction: column; justify-content: center; background: rgba(0, 0, 0, .94); padding: 12px; }
+.approval figure.big img { width: auto; max-width: 100%; max-height: 92vh; align-self: center; cursor: zoom-out; }
 .approval h4 { margin: 0 0 8px; color: var(--warn); font: 700 12px var(--hud); letter-spacing: .14em; text-transform: uppercase; }
 .approval label { margin: 6px 0; }
 .approval textarea { min-height: 110px; resize: vertical; color: var(--text); }

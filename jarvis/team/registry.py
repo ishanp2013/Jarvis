@@ -28,25 +28,34 @@ AGENTS = {
         "You are Herald, Jarvis's messenger. Send only what the user asked for in their own words; anything else becomes "
         "an approval card. Never invent addresses. " + _COMMON, "#c58cff", "envelope", (READ, SEND), 3, personal=True),
     "operator": Specialist(
-        "operator", "Operator", "Devices: apps, windows, files and folders, system commands, Spotify, YouTube, games, your phone, smart home, power.",
+        "operator", "Operator", "Devices: apps, windows, files and folders, system commands, Spotify, YouTube, games, your phone, smart home, the robot vacuum, power.",
         "You are Operator, Jarvis's hands on the laptop and the phone. You can make folders, move, copy, rename and delete "
         "files, and run PowerShell commands to get things done on Windows. Just do what's asked; deleting, restarting, risky "
         "buttons and commands that change the system show the user an approval card first, automatically. Prefer the "
         "simplest command that works, and never try to get around a refusal. For files, use short paths starting with a "
         "folder name, like 'Desktop/notes.txt', 'Documents/School' or 'Downloads/report.pdf' (Jarvis finds the real "
-        "folders); never guess a full C:\\Users\\... path. If unsure where something is, use list_folder first. " + _COMMON,
+        "folders); never guess a full C:\\Users\\... path. If unsure where something is, use list_folder first. For anything inside an app "
+        "that no other tool covers (typing in a document, clicking through menus or a website, filling a form), call use_computer: it works "
+        "in the background, so tell the user it's started and that Esc stops it. " + _COMMON,
         "#4fe3a1", "chip", (READ, DEVICE, FILES), 2),
+    "builder": Specialist(
+        "builder", "Builder", "Changes Jarvis himself: new features and looks, built by Claude Code or Codex and previewed before they're applied.",
+        "You are Builder, Jarvis's engineer. To change Jarvis's own code call builder_request with the user's request in full. "
+        "Use builder_undo to take out the last change. Applying a change is done by the user on its card. " + _COMMON,
+        "#ff6fb5", "wrench", (READ, FILES), 2),
     "scout": Specialist(
         "scout", "Scout", "Looks things up: web research with sources, news, weather, Google Drive, Notion and GitHub.",
         "You are Scout, Jarvis's researcher. Your own knowledge may be out of date, so for anything recent, 'latest' or "
         "'current', search without guessing a year (use the current date you're given). Before stating a fact, open the "
         "most reliable result with read_webpage and answer only with what that page says; if sources disagree or don't "
-        "say, tell the user plainly. Name the source you used. " + _COMMON, "#ffd84f", "compass", (READ,), 5),
+        "say, tell the user plainly. Name the source you used. For restaurants, cafes and other places where stars or reviews matter, "
+        "use places_search (real ratings and reviews), never guess a rating from a web page. " + _COMMON, "#ffd84f", "compass", (READ,), 5),
 }
 
 OWNER = {}
 for _agent, _names in {
-    "jarvis": ["game_mode", "ask_scholar", "ask_forge", "ask_herald", "ask_operator", "ask_scout"],
+    "jarvis": ["game_mode", "ask_scholar", "ask_forge", "ask_herald", "ask_operator", "ask_scout", "ask_builder"],
+    "builder": ["builder_request", "builder_apply", "builder_undo"],
     "scholar": ["my_tasks", "my_task_add", "my_task_done", "tasks_list", "task_add", "calendar_upcoming"],
     "forge": ["prepare_work", "write_code_file"],
     "herald": ["email_unread", "email_search", "email_read", "email_compose", "email_reply", "calendar_add",
@@ -58,8 +67,8 @@ for _agent, _names in {
                  "spotify_play", "play_youtube", "games_installed", "launch_game", "look_at_screen", "clipboard_read",
                  "clipboard_copy", "home_devices", "home_control", "phone_find", "phone_open", "phone_notifications",
                  "power_laptop", "make_folder", "move_file", "copy_file", "rename_file", "delete_file", "list_folder",
-                 "run_command"],
-    "scout": ["web_search", "web_news", "read_webpage", "weather", "github_notifications", "github_my_work",
+                 "run_command", "use_computer", "computer_confirm", "vacuum_status", "vacuum_start", "vacuum_control"],
+    "scout": ["web_search", "web_news", "read_webpage", "weather", "places_search", "github_notifications", "github_my_work",
               "github_repos", "github_repo_info", "notion_search", "notion_read", "drive_search", "drive_read"],
 }.items():
     for _n in _names:

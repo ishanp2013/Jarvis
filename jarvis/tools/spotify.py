@@ -265,6 +265,10 @@ def parse(text):
     t = text.strip().rstrip(".!?")
     if re.search(r"\b(youtube|video)\b", t):
         return None
+    # "play 2048 on chrome", "play the game minesweeper in the browser": a game or a site, not a song
+    if re.match(r"^(?:play|put on) (?:the )?game\b", t) or re.search(
+            r"\b(?:on|in|using|with)\s+(?:the\s+)?(?!spotify\b)(?:chrome|edge|firefox|brave|opera|browser|steam|epic|netflix|web|website|site|app|laptop|pc|computer)\b", t):
+        return None
     if _ANY.match(t):
         return "any", ""
     if _LIKED.match(t):

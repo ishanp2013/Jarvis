@@ -33,6 +33,7 @@ window.onJarvis = (kind, d) => {
     case "notification": toast(d.text); if (!$("#tab-tasks").classList.contains("hidden")) loadAgent();
       if (!$("#tab-today").classList.contains("hidden")) loadToday(); break;
     case "briefing": if (!$("#tab-today").classList.contains("hidden")) loadToday(); break;
+    case "jobs": renderBg(d.jobs); break;
     case "paired": toast(`Paired ${d.name}.`); $("#pair-box").classList.add("hidden"); renderDevices(); break;
     case "game_mode": setGame(d.on);
       if (d.auto) toast(d.on ? `Game mode on${d.game ? " (" + d.game + ")" : ""}: listening paused.` : "Game mode off: listening again.");
@@ -258,7 +259,7 @@ function addActivity(a, append) {
 // ------------------------------------------------------------ approvals
 const FIELD_LABELS = { to: "To", subject: "Subject", body: "Message", text: "Message", channel: "Channel",
   name: "App", start: "Start", end: "End", location: "Location" };
-const READONLY = ["replying_to", "windows", "id", "job", "change", "summary", "tests", "full_path"];
+const READONLY = ["replying_to", "windows", "id", "job", "change", "summary", "files", "tests", "full_path"];
 
 function showApproval(p) {
   const card = document.createElement("div");
@@ -278,6 +279,18 @@ function showApproval(p) {
       if (k in p.args) inputs[k] = inp;
     }
     lab.appendChild(inp); card.appendChild(lab);
+  }
+  const shots = document.createElement("div"); shots.className = "shots";
+  if (p.images && p.images.length) card.appendChild(shots);
+  for (const shot of p.images || []) {              // Builder's before and after pictures; click one to enlarge it
+    const fig = document.createElement("figure"), cap = document.createElement("figcaption"), img = document.createElement("img");
+    cap.textContent = shot.label; img.src = shot.src; img.alt = shot.label + " preview";
+    img.onclick = () => fig.classList.toggle("big");
+    fig.append(cap, img); shots.appendChild(fig);
+  }
+  if (p.mode === "voice") {
+    const hint = document.createElement("p"); hint.className = "muted"; hint.textContent = 'Say "yes" or "no", or click.';
+    card.appendChild(hint);
   }
   const act = document.createElement("div"); act.className = "actions";
   const no = document.createElement("button"); no.textContent = "Cancel"; no.className = "ghost";
@@ -478,6 +491,7 @@ async function refreshIntegrations(integ) {
     ["Slack", integ.slack.connected ? ["ok", "connected"] : ["muted", "not connected"]],
     ["Telegram", integ.telegram.connected ? ["ok", "connected"] : ["muted", "not connected"]],
     ["Smart home", integ.home.connected ? ["ok", "connected"] : ["muted", "not connected"]],
+    ["Robot vacuum", integ.vacuum.connected ? ["ok", "connected"] : !integ.vacuum.installed ? ["warn", "helper missing"] : ["muted", "not connected"]],
     ["Games", integ.games.count ? ["ok", `${integ.games.count} installed`] : ["muted", "none found"]],
     ["YouTube Music", ["ok", "browser"]],
     ["Phone", !integ.phone.installed ? ["muted", "no KDE Connect"] : !integ.phone.devices.length ? ["warn", "not paired"]
@@ -508,6 +522,11 @@ async function refreshIntegrations(integ) {
     card.querySelector("[data-status]").textContent = integ[card.dataset.service].connected ? "Connected" : "Not connected";
   });
   const url = $('[data-service="home"] [data-url]'); if (url && !url.value) url.value = S.home_url || "";
+  if ($("#vac-status")) {
+    $("#vac-status").textContent = integ.vacuum.connected ? "Connected" : !integ.vacuum.installed ? "The vacuum helper (.vacuum-venv) isn't installed on this PC." : "Not connected";
+    if (!$("#vac-user").value) $("#vac-user").value = integ.vacuum.user || "";
+    if (!$("#vac-country").value) $("#vac-country").value = S.ecovacs_country || "ae";
+  }
   $("#games-status").textContent = integ.games.count ? `${integ.games.count} games found in Steam and Epic.` : "No Steam or Epic games found.";
   $("#overlay-toggle").checked = integ.overlay.on;  $("#autostart-toggle").checked = integ.autostart.on;
   const ph = integ.phone;
@@ -653,7 +672,17 @@ function renderToday(d) {
   fill("#td-activity", d.activity.slice(0, 8).map((x) => li(`${fmtTime(x.ts)} ${x.text.slice(0, 140)}`, "muted")), "Nothing yet.");
 }
 
-async function loadToday() { try { renderToday(await api.today()); } catch (e) { $("#td-brief").textContent = "Couldn't load: " + e.message; } }
+const BG_STATE = { queued: "waiting its turn", running: "working", done: "done", failed: "couldn't finish", stopped: "stopped" };
+function renderBg(rows) {
+  fill("#td-bg", (rows || []).slice(0, 6).map((r) =>
+    li(`${r.title}: ${BG_STATE[r.state] || r.state}${r.state === "done" && r.result ? ": " + r.result.slice(0, 110) : ""}`,
+       r.state === "failed" ? "urgent" : r.state === "running" ? "soon" : "muted")), "Nothing running. Press Esc to stop a screen task.");
+}
+async function loadBg() { try { renderBg(await api.jobs_status()); } catch (e) { /* older engine */ } }
+async function loadToday() {
+  try { renderToday(await api.today()); } catch (e) { $("#td-brief").textContent = "Couldn't load: " + e.message; }
+  loadBg();
+}
 
 const JOB_STATE = { done: "ready", running: "working on it", queued: "queued", waiting: "waiting for AI budget", failed: "couldn't finish" };
 
@@ -927,7 +956,15 @@ function wire() {
     };
     card.querySelector("[data-disconnect]").onclick = async () => refreshIntegrations(await api.disconnect_service(name));
   });
+  // Robot vacuum: email, password and country go to Python; the password is never shown again
+  $("#vac-connect").onclick = async () => {
+    const r = await connectFlow("#vac-status", "Logging in to Ecovacs…", () => api.vacuum_connect($("#vac-user").value, $("#vac-pass").value || null, $("#vac-country").value || "ae"),
+      (r) => "Connected: " + r.who);
+    if (r && r.ok) { $("#vac-pass").value = ""; refreshIntegrations(); }
+  };
+  $("#vac-disconnect").onclick = async () => refreshIntegrations(await api.vacuum_disconnect());
   $("#brief-me").onclick = async () => { $("#td-brief").textContent = await api.brief_me(); loadToday(); };
+  $("#bg-stop").onclick = async () => { const r = await api.jobs_stop(); toast(r.stopped ? `Stopping ${r.stopped} background task(s).` : "Nothing is running."); loadBg(); };
   $$("[data-quick]").forEach((b) => b.onclick = async () => {
     const q = b.dataset.quick;
     if (q === "ring") toast(await api.phone_ring());

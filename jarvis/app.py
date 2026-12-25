@@ -25,7 +25,7 @@ from . import hotkey
 from .listener import Listener
 from .storage import Store, setup_logging
 from .tools import (discord, gamemode, games, github, google, home, microsoft, notion, outlook_classic, phone, routines, slack,
-                    telegram, whatsapp)
+                    telegram, vacuum, whatsapp)
 from .tools import windows as win
 
 log = logging.getLogger("app")
@@ -67,6 +67,8 @@ class Jarvis:
         self.focus.on_finish = self._focus_finished
         self.brain.set_game_mode = lambda on: self.set_game_mode(on)
         self.brain.quit_app = lambda restart=False: self.quit_app(restart)
+        self.brain.expect_voice = lambda: setattr(self, "voice_turn", True)
+        threading.Thread(target=self.brain.builder.restore, daemon=True).start()   # cards for changes still waiting
         self.worker = Worker(self.store, self.notify)
         self.agent = Agent(self.store, self.notify, self._reply_card, self._agent_paused, self._auto_prepare)
         self.brain.worker = self.worker
@@ -459,6 +461,7 @@ class Api:
             "elevenlabs": {"key": bool(config.get_secret("elevenlabs_api_key"))},
             **{name: {"connected": bool(settings.get(flag) and config.get_secret(secret))}
                for name, (secret, _, flag) in SERVICES.items()},
+            "vacuum": {"connected": vacuum.connected(), "installed": vacuum.installed(), "user": settings.get("ecovacs_user")},
             "games": {"count": len(games.installed())},
             "game_mode": {"on": self._j.game_mode},
             "overlay": {"on": bool(self._j.overlay)},
@@ -605,6 +608,33 @@ class Api:
             config.set_secret(secret, "")
             settings.update({flag: False})
             self._j.store.log("integration", f"{name.title()} disconnected")
+        return self.integrations()
+
+    # ---------- Ecovacs robot vacuum (the password goes to the Windows credential store, never to the settings file)
+    def vacuum_connect(self, username, password=None, country="ae"):
+        username, country = (username or "").strip(), (country or "ae").strip().lower()
+        if not username or not (password or config.get_secret("ecovacs_password")):
+            return {"ok": False, "error": "Enter the Ecovacs email and password."}
+        if len(country) != 2 or not country.isalpha():
+            return {"ok": False, "error": "Country must be two letters, like ae or us."}
+        old = (settings.get("ecovacs_user"), settings.get("ecovacs_country"), config.get_secret("ecovacs_password"),
+               settings.get("ecovacs_enabled"))
+        settings.update({"ecovacs_user": username, "ecovacs_country": country, "ecovacs_enabled": True})
+        if password:
+            config.set_secret("ecovacs_password", password)
+        try:
+            who = vacuum.whoami()
+        except Exception as e:
+            settings.update({"ecovacs_user": old[0], "ecovacs_country": old[1], "ecovacs_enabled": old[3]})
+            config.set_secret("ecovacs_password", old[2] or "")
+            return {"ok": False, "error": str(e)}
+        self._j.store.log("integration", "Robot vacuum connected")
+        return {"ok": True, "who": who}
+
+    def vacuum_disconnect(self):
+        config.set_secret("ecovacs_password", "")
+        settings.update({"ecovacs_enabled": False})
+        self._j.store.log("integration", "Robot vacuum disconnected")
         return self.integrations()
 
     # ---------- extras
@@ -779,6 +809,15 @@ class Api:
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 pass
         return out
+
+    # ---------- background tasks
+    def jobs_status(self):
+        """What's running (and recently finished) in the background."""
+        return self._j.brain.jobs.status() if self._j.brain.jobs else []
+
+    def jobs_stop(self):
+        n = self._j.brain.jobs.stop() if self._j.brain.jobs else 0
+        return {"ok": True, "stopped": n}
 
     # ---------- focus mode (study / do not disturb)
     def focus_status(self):

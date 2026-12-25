@@ -98,6 +98,9 @@ To set up ElevenLabs:
    - pick a voice. Look for labels like *British, middle-aged, calm/deep*. Premade voices such as "George" or "Daniel" fit, if they're still listed.
 3. Lower **Stability** for more expression; raise it for a steadier, more "AI" delivery.
 
+## 4b. Offline voice
+
+Settings → Voice → *Offline neural voice* → **Download the offline voice** (one time, about 115 MB). After that Jarvis speaks with no internet and no account, using natural British voices (George by default; Lewis, Daniel and Fable are other British males). If another voice fails, Jarvis tries the offline one before the online Edge voice.
 
 ## 4c. Focus mode (study / do not disturb)
 

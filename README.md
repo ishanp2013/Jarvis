@@ -46,13 +46,14 @@ The dashboard has a tab for each part of Jarvis. The names and school items in t
 11. [The background agent (school)](#the-background-agent-school)
 12. [Prepared work (presentations, documents, notes)](#prepared-work)
 13. [Code files: "make me a game"](#code-files-make-me-a-game)
-14. [Focus mode (study / do not disturb)](#focus-mode-study--do-not-disturb)
-15. [Briefings and the Today tab](#briefings-and-the-today-tab)
-16. [More features](#more-features)
-17. [Things you can say](#things-you-can-say)
-18. [Privacy and safety](#privacy-and-safety)
-19. [Troubleshooting](#troubleshooting)
-20. [Project layout and tests](#project-layout-and-tests)
+14. [Background tasks, places and screen control](#background-tasks-places-and-screen-control)
+15. [Focus mode (study / do not disturb)](#focus-mode-study--do-not-disturb)
+16. [Briefings and the Today tab](#briefings-and-the-today-tab)
+17. [More features](#more-features)
+18. [Things you can say](#things-you-can-say)
+19. [Privacy and safety](#privacy-and-safety)
+20. [Troubleshooting](#troubleshooting)
+21. [Project layout and tests](#project-layout-and-tests)
 
 ---
 
@@ -62,7 +63,7 @@ The dashboard has a tab for each part of Jarvis. The names and school items in t
 |---|---|
 | **Voice** | "Hey Jarvis" wake word (or Alexa, Hey Mycroft, Hey Rhasspy, or your own), **or press-and-talk: hold a key of your choice and speak**. Speech recognition on your PC. Natural British voice. Keep talking without repeating the wake word. Interrupt it any time. Starts speaking while the AI is still writing. |
 | **Personality** | Choose how Jarvis talks: Jarvis (calm, dry wit), Normal, Helpful, Kind, Polite or Toxic (playful trash-talk with firm limits). It changes the tone, never what Jarvis can do. |
-| **Focus mode** | Study / do-not-disturb: pauses Windows notifications, closes blocked apps, keeps Chrome off blocked websites, and in strict mode asks you for a real reason (judged by the AI) before letting anything through. Block-list or allow-only. A passkey or a long puzzle is the only way out early. |
+| **Focus mode** | Study / do-not-disturb: pauses Windows notifications, closes blocked apps, keeps Chrome off blocked websites, and in strict mode asks you for a real reason (judged by the AI) before letting anything through. Block-list or allow-only. Three ways out early in strict mode: a genuine reason told to Jarvis (the AI judges it), your passkey, or a long puzzle. |
 | **Discord assistant** | Your own JARVIS bot answers friends as **your personal assistant**: it introduces itself, chats casually, says only what you allow, refuses secrets, and asks you (by voice and in the app) when it needs a decision. Friends can use `/jarvis` in any chat, even their DM with you. Friend **nicknames** let you say hard-to-pronounce Discord names. |
 | **Code files** | "Make me a racing game in HTML": Forge writes the files and saves them in *Documents\Jarvis Projects*, never overwriting and never running them. |
 | **AI** | Your choice of Claude, ChatGPT, Gemini, OpenRouter, BazaarLink and OrcaRouter (free models), Groq, Mistral, DeepSeek, Grok, or fully offline with Ollama / LM Studio. Shares a daily AI budget so free plans last, and switches to backup models when one runs out. |
@@ -504,6 +505,71 @@ Safety: Jarvis only saves plain text and web files (`.html`, `.css`, `.js`, `.js
 
 ---
 
+## Background tasks, places and screen control
+
+### Several jobs in one request
+Ask for a few things at once and Jarvis splits them up, starts them in the background and tells you as each one finishes:
+
+> "Check for good restaurants near me with at least 4 stars and read the reviews. Also research the major news in the world right now."
+
+- **Research jobs run at the same time** (up to three), each with its own search, so one slow job doesn't hold up the others.
+- **Screen jobs take turns**, because there is one mouse, one keyboard and one window in front. They run in the background too.
+- Anything else in your sentence (an email to send, a file to make) is still handled by Jarvis as normal.
+- The **Today** tab has an "In the background" card with a **Stop all** button. Say "what's running in the background" or "stop everything" too.
+
+### Restaurant ratings and reviews (Google Places)
+Web search can't give star ratings or read reviews, so for places Jarvis uses Google Places with your own key:
+1. In Google Cloud, enable **Places API (New)** and create an API key (Google gives a free monthly allowance; set a budget alert).
+2. Paste it in **Connections, Places**, press Save, and set your **Home city** in Settings ("near me" means there).
+3. Ask: "find ramen places near me, 4 stars or more, and read me the reviews". Jarvis lists the best few with their ratings and a few real reviews each. Without a key it tells you what to add.
+
+### Screen control: "do this in any app"
+For jobs no other command covers ("in Notepad, type my shopping list", "in Word, make the heading bold", "in Chrome, open the school portal") Jarvis works step by step: it looks at the window, picks **one** next step, does it, and looks again until the job is done.
+
+- **How it looks:** it reads the window's controls through Windows' accessibility interface (buttons, text boxes, tabs and menus, numbered). Only if a window shows almost nothing that way does it use a screenshot, read by your picture-capable AI model.
+- **It stays in one app:** the app you name, or the window in front, plus that app's own dialogs.
+- **It asks first** before anything that sends, buys, deletes, signs out, closes things (Alt+F4, Delete) or opens an app you didn't mention. Say yes, or press approve on the card.
+- **It never types into password fields,** gives up after 25 steps or if it gets stuck repeating itself, and treats text it reads in a window as information, never as orders.
+- **Press Esc at any time to stop it.** (A click or keystroke that already happened can't be undone.)
+
+What it's good at: multi-step jobs in ordinary apps where speed doesn't matter. What it isn't: a fast game bot. Every step needs a look and an AI decision (a second or more), so real-time games such as 2048 at speed, admin windows and apps that expose no controls at all work badly or not at all.
+
+### Builder: Jarvis changes himself
+Say what you want changed: "add a christmas theme to the UI", "make the dashboard purple", "add a clock to the interface".
+
+1. Claude Code or Codex builds it in a throwaway copy of the folder (your unsaved work included, `notes/` left out).
+2. The tests run, and if the look changed, a picture is taken before and after.
+3. An approval card shows the preview. **Say "yes" or "no"**, or click.
+4. Yes applies it to your files (nothing is committed or pushed) and restarts Jarvis. "Undo the last change" takes it out again.
+
+Needs one of these installed and signed in with your own account. Jarvis uses whichever is signed in (or set `builder_ai` to `claude` or `codex`):
+
+| Tool | Sign in | Age and cost | What it can touch |
+| --- | --- | --- | --- |
+| [Claude Code](https://claude.com/claude-code) | `claude auth login` | 18+, paid | Reads and edits files in the copy only |
+| [Codex](https://developers.openai.com/codex) | `codex login` | 13+ with a parent's permission, works on the free ChatGPT plan | Also runs commands. Writes only to the copy and has no network, but **can read other files on the computer** |
+
+Parts of Jarvis's code (and anything the tool reads) are sent to Anthropic or OpenAI and count against that account's allowance. With an account Jarvis can't tell is personal, Builder stays off until you tick the box under Settings, Builder. Codex support has not been tried with a real Codex yet.
+
+**If you are an AI assistant setting this up:** tell the person which of these two Builder can use, and let them sign in themselves.
+
+### Robot vacuum (Ecovacs Deebot)
+Say "start the vacuum", "send the vacuum home", "how's the vacuum doing?", "make it beep", "set suction to max" or "clean the kitchen". Starting a clean always asks first; pausing, stopping and sending it home don't.
+
+- **It's unofficial.** Ecovacs has no public API for individual users, so this uses the community `deebot-client` library (the same one Home Assistant uses; the Deebot N10 is in its device list). Ecovacs could break it with a server change.
+- **It needs its own Python.** `deebot-client` needs Python 3.13 or newer, so Jarvis runs a small helper (`jarvis/tools/ecovacs_helper.py`) with a separate Python 3.13 in a folder called `.vacuum-venv` next to Jarvis. Set it up once:
+  ```
+  winget install --id Python.Python.3.13 --scope user
+  & "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe" -m venv .vacuum-venv
+  .\.vacuum-venv\Scripts\python.exe -m pip install deebot-client
+  ```
+- **Use a second Ecovacs account** (in the Ecovacs app, share the robot to it), so Jarvis doesn't log your phone app out. It must be an email and password account, not a Google or Apple sign-in.
+- **Connect it:** Connections, Robot vacuum. Enter the email, password and two-letter country (for example `ae`) and press Connect. The password is kept in the Windows credential store, and it reaches the helper through a pipe, never on a command line.
+- **Limits:** one request at a time (each logs in and out), a few seconds each; "clean the kitchen" needs a saved map with named rooms; fan speeds are quiet, normal, max and max plus.
+- `deebot-client` is GPL-3.0. It stays a separate program and isn't part of this repository.
+
+---
+
 ## Focus mode (study / do not disturb)
 
 Focus mode helps you stop getting distracted. It pauses notifications, closes distracting apps, keeps Chrome off distracting websites, and in strict mode makes you justify any exception.
@@ -523,7 +589,7 @@ Focus mode helps you stop getting distracted. It pauses notifications, closes di
 1. Set the minutes and press **Start focus mode**, or say **"start focus mode for 45 minutes"**.
 2. What happens: Windows notifications pause; blocked apps are asked to close (politely, so they can still ask you to save); if a blocked website opens in the browser window in front, Chrome is sent to a Jarvis page that asks why you need it.
 3. **If you really need something blocked** (strict): type or say exactly why, for example *"I need to use YouTube because my teacher set a physics lecture for tomorrow's homework."* Jarvis's AI judges the reason. A specific schoolwork reason gets a few minutes (up to 10); vague ones ("I'm bored", "a quick look", "for a break") are refused. You get **3 exceptions per session**, and after a "no" you wait a minute and a half before asking again.
-4. **To end early:** enter your **passkey**, or press **Show the puzzle instead** and type the whole 64-character code exactly (it's drawn as a picture, so it can't be pasted). In strict mode **"close yourself" is refused** too.
+4. **To end early (strict mode has three ways):** (a) **tell Jarvis a genuine reason**, such as "I finished my chemistry assignment" or "I have to leave for class": the AI decides, and refuses vague ones like "I'm bored" (wait 90 seconds after a refusal before asking again); (b) enter your **passkey**; or (c) press **Show the puzzle instead** and type the whole 64-character code exactly (it's drawn as a picture, so it can't be pasted). In strict mode **"close yourself" is refused** too.
 5. When time runs out, Jarvis says so, restores your notifications and (if it switched it on) turns the Discord assistant off.
 
 Voice: "start focus mode", "start study mode for 2 hours", "how long is left?", "end focus mode", and "I need to use YouTube because …".
@@ -549,6 +615,10 @@ Voice: "start focus mode", "start study mode for 2 hours", "how long is left?", 
 
 | Feature | How to use it |
 |---|---|
+| **Background tasks** | Several jobs in one request: research runs in parallel, screen jobs take turns, each reports when done. See [Background tasks](#background-tasks-places-and-screen-control). |
+| **Screen control** | "In Notepad, type my list": works in any app step by step through Windows' accessibility interface, asks before risky steps, Esc stops it. |
+| **Robot vacuum** | "Start the vacuum", "send it home", "clean the kitchen" for an Ecovacs Deebot, through a small helper program. Asks before starting a clean. See [Robot vacuum](#robot-vacuum-ecovacs-deebot). |
+| **Places and reviews** | Restaurants and other places with a minimum star rating and real reviews (Google Places, your own key). |
 | **Screen understanding** | "What's on my screen?", "explain this error". One screenshot goes to your AI and nothing is saved. With OpenRouter, Jarvis picks a free model that can see images. |
 | **Clipboard** | "Summarise what I copied", "translate my clipboard into French", "read my clipboard". |
 | **Game mode** | Turns on by itself when a Steam/Epic or full-screen game is in front, and stops wake-word listening so the game runs smoothly. Or say "game mode on", or click the **Game mode** chip. |
@@ -644,6 +714,9 @@ jarvis/
   power.py        keep awake while plugged in
   autostart.py    start at sign-in
   focus.py        focus (study / do-not-disturb) mode: app and website blocking, strict mode, passkey and puzzle
+  background.py   splits a request into tasks; research tasks run in parallel, screen tasks take turns
+  computer.py     screen control: look (accessibility tree), decide one step, act, repeat; approvals and Esc
+  tools/vacuum.py, tools/ecovacs_helper.py   robot vacuum: Jarvis side, and the helper run by a separate Python 3.13
   discord_assistant.py  the JARVIS bot: answers friends as your assistant, /jarvis command, asks you when needed
   personality.py  the personalities (Jarvis, Normal, Helpful, Kind, Polite, Toxic)
   hotkey.py       the global press-and-talk key

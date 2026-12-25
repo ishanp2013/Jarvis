@@ -15,7 +15,7 @@ SETTINGS_FILE = HOME / "settings.json"
 SECRET_KEYS = ("gemini_api_key", "anthropic_api_key", "openai_api_key", "openrouter_api_key", "bazaarlink_api_key", "orcarouter_api_key", "groq_api_key",
                "mistral_api_key", "deepseek_api_key", "xai_api_key", "custom_api_key",
                "elevenlabs_api_key", "fish_api_key", "discord_bot_token", "google_client_secret", "github_token",
-               "notion_token", "slack_bot_token", "telegram_bot_token", "home_token")
+               "notion_token", "slack_bot_token", "telegram_bot_token", "home_token", "google_places_key", "ecovacs_password")
 
 DEFAULTS = {
     "assistant_name": "Jarvis",
@@ -151,6 +151,14 @@ DEFAULTS = {
     "telegram_chats": {},            # chats that have messaged the bot: {"Sam": 12345}
     "home_enabled": False,
     "home_url": "",                  # e.g. http://homeassistant.local:8123
+    "builder_account_confirmed": False,  # the user says the signed-in Claude Code account is theirs to use (tools/builder.py)
+    "builder_ai": "auto",                # "auto" (whichever is signed in), "claude" or "codex"
+    "builder_timeout_min": 20,
+    "ecovacs_enabled": False,        # Ecovacs Deebot vacuum (tools/vacuum.py)
+    "ecovacs_user": "",              # the Ecovacs account's email; its password lives in the keyring
+    "ecovacs_country": "ae",         # two-letter country the account was made in
+    "ecovacs_device_id": "",         # random id this PC uses with Ecovacs, made once
+    "ecovacs_python": "",            # optional: path to a Python 3.13+ that has deebot-client (default: .vacuum-venv)
 }
 
 

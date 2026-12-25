@@ -1632,7 +1632,7 @@ class TeamTests(unittest.TestCase):
 
     def test_profiles(self):
         from jarvis import team
-        self.assertEqual(list(team.AGENTS), ["jarvis", "scholar", "forge", "herald", "operator", "scout"])
+        self.assertEqual(list(team.AGENTS), ["jarvis", "scholar", "forge", "herald", "operator", "builder", "scout"])
         p = team.agent("forge").profile()
         self.assertEqual((p["title"], p["budget"], p["enabled"]), ("Forge", 15, True))
         self.assertTrue(team.agent("herald").may("send messages"))
@@ -1652,7 +1652,8 @@ class TeamTests(unittest.TestCase):
             blocked = [a for a in brain.store.activity(10) if a["kind"] == "blocked"]
             self.assertEqual(blocked[0]["agent"], "scholar")
             brain.acting = None  # team switched off: one AI with every tool except the delegation ones
-            self.assertEqual(len(brain._tools()), len([n for n in TOOLS if not n.startswith("ask_")]))
+            from jarvis.brain import HIDDEN_TOOLS    # internal tools (the screen-task confirmation) are never offered to the AI
+            self.assertEqual(len(brain._tools()), len([n for n in TOOLS if not n.startswith("ask_") and n not in HIDDEN_TOOLS]))
 
     def test_tool_calls_are_tagged_with_their_owner(self):
         brain, _, _ = make_brain()
@@ -1748,7 +1749,7 @@ class DelegationTests(unittest.TestCase):
         reply, _ = self.brain._llm("what's the capital of australia")
         self.assertEqual(reply, "Canberra, sir.")
         self.assertEqual(ai.usage()["total"], 1)
-        self.assertEqual(self.tools_seen(0), {"game_mode", "ask_scholar", "ask_forge", "ask_herald", "ask_operator", "ask_scout"})
+        self.assertEqual(self.tools_seen(0), {"game_mode", "ask_scholar", "ask_forge", "ask_herald", "ask_operator", "ask_scout", "ask_builder"})
 
     def test_delegated_with_a_tool(self):
         self.replies = [self.call("ask_operator", request="check the cpu"), self.call("system_info"), self.say("CPU is at 5%.")]
