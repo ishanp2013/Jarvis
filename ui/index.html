@@ -376,6 +376,13 @@
         <span><button class="small" id="restart-jarvis">Restart Jarvis</button> <button class="small danger" id="quit-jarvis">Close Jarvis</button></span></div>
       <label class="check"><input type="checkbox" data-set="keep_awake_on_ac"> Keep the laptop awake while it's plugged in (so background work and the phone keep working; closing the lid still sleeps it)</label>
       <div class="card">
+        <div class="row"><b>Phone app (Call Jarvis)</b><span id="app-status" class="muted">checking…</span></div>
+        <p class="muted">Talk to Jarvis from your Android phone, from anywhere. Install the Jarvis app on it (see the README), plug it into this laptop with a cable, choose <b>File transfer</b>, open the app until it says Ready, then press Pair phone.</p>
+        <label class="check"><input type="checkbox" data-set="user_out"> I'm out: call my phone when something comes up (reminders, important messages, finished tasks)</label>
+        <p class="muted">Leave it off while you're at the laptop. Say "I'm going out" and Jarvis offers to switch it on; say "I'm back" to switch it off.</p>
+        <div class="row"><span class="muted" id="app-out"></span><span><button class="small" id="app-ring">Test ring</button> <button class="small ghost" id="app-unpair">Unpair</button> <button class="small" id="app-pair">Pair phone</button></span></div>
+      </div>
+      <div class="card hidden" id="remote-card">
         <div class="row"><b>Phone access</b><span id="remote-status" class="muted">checking…</span></div>
         <p class="muted">Your phone reaches Jarvis through Tailscale, a free private network: install it on this laptop and your phone with the same account, then run <code>tailscale serve --bg 8765</code> once on the laptop (SETUP.md has the steps).</p>
         <div class="row"><span class="muted" id="pair-info"></span><button class="small" id="pair-start">Pair a phone</button></div>
@@ -468,7 +475,7 @@
         <div class="row"><span class="muted">Tell my saved friends I'm studying right now (the same message focus mode sends):</span><button class="small" id="dca-announce">Tell them now</button></div>
         <div id="dca-pending"></div>
       </div>
-      <div class="card">
+      <div class="card hidden" id="kde-card">
         <h3>Your phone (KDE Connect)</h3>
         <p class="muted">Find your phone, open apps and links on it, and see its notifications. Pair it in the KDE Connect app on both devices (Microsoft Store and Play Store), and turn on Notification sync on the phone. Unlocking the phone, or pressing Call/Send in its apps, isn't possible: Android doesn't allow it.</p>
         <div class="row"><span id="phone-status" class="muted">checking…</span>

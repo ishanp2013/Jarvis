@@ -32,6 +32,10 @@ class PersonalityTests(unittest.TestCase):
         self.assertIn("Ishan", smalltalk.reply("who is your creator"))
         self.assertIn("Ishan", smalltalk.reply("who made you"))
         self.assertIn("Ishan", smalltalk.reply("who are you"))
+        self.assertIn("Sam's personal assistant. My developer is Ishan.", smalltalk.introduction("Sam"))
+        for asked in ("Who are you?", "who r u", "hey, who are you Jarvis?", "what's your name"):
+            self.assertTrue(smalltalk.asks_who(asked), asked)
+        self.assertFalse(smalltalk.asks_who("who are you meeting tomorrow"))
 
     def test_toxic_keeps_its_limits(self):
         t = personality.instruction("toxic").lower()

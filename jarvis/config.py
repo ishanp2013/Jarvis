@@ -116,6 +116,7 @@ DEFAULTS = {
     "quiet_hours": "22-7",           # no spoken reminders between these hours
     # background core and remote access
     "port": 8765,                    # local server for the dashboard, the orb and the phone
+    "user_out": False,               # you are out: ring the Jarvis app on your phone when something comes up
     "keep_awake_on_ac": True,        # stop idle sleep while plugged in, so background work and the phone keep working
     "remote_host": "",               # this laptop's Tailscale name, e.g. laptop.tail1234.ts.net (filled in automatically)
     # desktop extras

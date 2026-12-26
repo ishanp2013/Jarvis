@@ -86,7 +86,7 @@ class RouterTests(RouterBase):
 
     def test_small_talk(self):
         self.assertRegex(self.ask("Hey Jarvis, hi."), r"^Good (morning|afternoon|evening)")
-        self.assertIn("I'm Jarvis", self.ask("who are you"))
+        self.assertIn("I am Jarvis", self.ask("who are you"))
         self.assertIn("Spotify", self.ask("what can you do"))
         self.assertTrue(self.ask("thank you"))
         self.assertTrue(self.ask("tell me a joke"))

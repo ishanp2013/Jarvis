@@ -1,4 +1,6 @@
 """Weather from Open-Meteo: free, no key, no account. "What's the weather?", "will it rain in Dubai tomorrow?"."""
+import re
+
 import httpx
 
 from ..config import settings
@@ -8,6 +10,22 @@ _CODES = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: 
           71: "light snow", 73: "snow", 75: "heavy snow", 80: "rain showers", 81: "rain showers", 82: "violent showers",
           95: "thunderstorms", 96: "thunderstorms with hail", 99: "thunderstorms with hail"}
 UA = {"User-Agent": "JarvisAssistant/1.0 (personal desktop assistant)"}
+
+
+_ASKED = re.compile(
+    r"^(?:(?:can|could) you |please )?(?:(?:tell|give|show|check) (?:me )?|what(?:'?s| is| about)? |how(?:'?s| is) )?(?:the )?"
+    r"(?:(?:today'?s|tomorrow'?s|current) )?(?:weather|forecast|temperature)(?: (?:like|report|forecast|update))?"
+    r"(?: (?:today|tomorrow|now|right now|outside))?(?: (?:in|for|at) (.+?))?(?: (?:today|tomorrow|now|right now|outside))?(?: please)?$"
+    r"|^(?:will|is) it (?:going to )?(?:rain(?:ing)?|snow(?:ing)?|be (?:hot|cold|sunny))(?: (?:in|at) (.+?))?(?: (?:today|tomorrow))?$")
+
+
+def asked(text):
+    """For a plain weather question: the place named in it ("" = the home city). None if it isn't one."""
+    m = _ASKED.match(text.lower().replace("\u2019", "'").strip().rstrip(".!?"))
+    if not m:
+        return None
+    place = m.group(1) or m.group(2) or ""
+    return "" if place in ("today", "tomorrow", "here", "my city", "my area") else place
 
 
 def _place(name):

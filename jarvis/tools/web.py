@@ -1,7 +1,8 @@
-"""Free web research: web search (Google first, no key) plus readable page extraction."""
+"""Free web research: web search (several engines, no key) plus readable page extraction."""
 import ipaddress
 import re
 import socket
+import threading
 from urllib.parse import unquote, urlparse
 
 import httpx
@@ -13,29 +14,39 @@ UA = {"User-Agent": "JarvisAssistant/1.0 (personal study assistant; https://gith
       "Accept-Language": "en-GB,en;q=0.8"}
 
 
-def search(query, max_results=5):
-    with DDGS() as d:
+def _in_time(work, seconds=20):
+    """work()'s result, or an error after `seconds`: a search engine that never answers mustn't freeze Jarvis."""
+    out = {}
+
+    def run():
         try:
-            rows = list(d.text(query, max_results=max_results, safesearch="moderate", backend="google"))
-        except Exception:                      # Google often turns automated searches away
-            rows = []
-        if len(rows) < max_results:            # top up from the other engines
-            try:
-                more = d.text(query, max_results=max_results, safesearch="moderate")
-            except Exception:
-                if not rows:
-                    raise
-                more = []
-            seen = {r.get("href") for r in rows}
-            rows = (rows + [r for r in more if r.get("href") not in seen])[:max_results]
-    return [{"title": r.get("title", ""), "url": r.get("href", ""), "snippet": r.get("body", "")} for r in rows]
+            out["result"] = work()
+        except Exception as e:
+            out["error"] = e
+
+    t = threading.Thread(target=run, daemon=True, name="web-search")
+    t.start()
+    t.join(seconds)
+    if "result" in out:
+        return out["result"]
+    raise out.get("error") or TimeoutError("The web search took too long.")
+
+
+def search(query, max_results=5):
+    def work():
+        with DDGS() as d:
+            return list(d.text(query, max_results=max_results, safesearch="moderate"))
+
+    return [{"title": r.get("title", ""), "url": r.get("href", ""), "snippet": r.get("body", "")} for r in _in_time(work)]
 
 
 def news(query, max_results=5):
-    with DDGS() as d:
-        rows = list(d.news(query, max_results=max_results))
+    def work():
+        with DDGS() as d:
+            return list(d.news(query, max_results=max_results))
+
     return [{"title": r.get("title", ""), "url": r.get("url", ""), "date": r.get("date", ""),
-             "source": r.get("source", ""), "snippet": r.get("body", "")} for r in rows]
+             "source": r.get("source", ""), "snippet": r.get("body", "")} for r in _in_time(work)]
 
 
 def _public_host(url):

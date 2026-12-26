@@ -180,6 +180,20 @@ class CardTests(unittest.TestCase):
         self.brain.store.update_job(job, state="discarded")
         self.assertFalse(self.brain._about_waiting_change("i cant see santa"))
 
+    def test_app_messages_go_into_the_chat_so_they_can_be_answered(self):
+        from jarvis.app import Api
+        jarvis = mock.Mock(store=self.brain.store)
+        api = Api(jarvis)
+        self.assertTrue(api.note("The files have changed since this was built."))
+        self.assertTrue(api.note("The files have changed since this was built."))   # not twice
+        self.brain.store.add_message("user", "why?")
+        with mock.patch.object(self.brain, "_private_cloud", return_value=False):
+            history = [m["text"] for m in self.brain._history()]
+        self.assertEqual(history.count("The files have changed since this was built."), 1)
+        with mock.patch.object(self.brain, "_private_cloud", return_value=True):   # Private mode: not sent to a cloud AI
+            self.assertEqual(self.brain._history(), [])
+        jarvis.emit.assert_called_once()
+
     def test_saying_yes_applies(self):
         self.card()
         with mock.patch.dict(TOOLS["builder_apply"], fn=lambda job: self.brain.builder.apply(job)):

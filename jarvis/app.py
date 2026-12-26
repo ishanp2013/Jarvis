@@ -14,7 +14,7 @@ import subprocess
 import psutil
 import webview
 
-from . import ai, autostart, config, personality, power, preview, providers, speech, team
+from . import ai, autostart, botintro, config, personality, phonelink, power, preview, providers, speech, team
 from . import brain as brain_module
 from .agent.core import Agent
 from .agent.worker import Worker
@@ -83,6 +83,7 @@ class Jarvis:
         self.api = None
         self.port = None           # the local server's port
         self.awake = None          # power.KeepAwake once booted
+        self.phone = None          # phonelink.PhoneLink once a phone is paired
 
     # ---------- events to the UI
     def emit(self, kind, data=None):
@@ -90,8 +91,14 @@ class Jarvis:
             self.state = data["state"]
         if kind == "activity":
             self.store.log("activity", data.get("text", ""))
+        if kind == "call_me":
+            if not _quiet_hours():
+                phonelink.call_me(data["text"])
+            return
         if self.on_event:
             self.on_event(kind, data)
+        if getattr(self, "phone", None):
+            self.phone.on_event(kind, data)
         js = f"window.onJarvis && window.onJarvis({json.dumps(kind)}, {json.dumps(data, default=str)})"
         for w in (self.window, self.overlay if kind in OVERLAY_EVENTS and isinstance(self.overlay, webview.Window) else None):
             if w:
@@ -106,7 +113,10 @@ class Jarvis:
         self.store.log("notify", text)
         if not important:
             return
-        if not self.game_mode and not self.focus.active and _user_present() and not _quiet_hours() and self.state == "idle":
+        out = settings.get("user_out")
+        if out:
+            self.emit("call_me", {"text": text})
+        if not out and not self.game_mode and not self.focus.active and _user_present() and not _quiet_hours() and self.state == "idle":
             self.emit("state", {"state": "speaking"})
             self.speaker.say(self.brain._address(text))
         try:  # also on the phone, through KDE Connect, when it's reachable
@@ -332,10 +342,12 @@ class Jarvis:
             self.show_overlay(True)
         self.awake = power.KeepAwake(lambda on: self.store.log(
             "power", "Keeping the laptop awake while plugged in" if on else "Normal sleep allowed (on battery or setting off)"))
+        threading.Thread(target=botintro.watch, daemon=True, name="bot-intro").start()   # Telegram and Slack: who are you
         if settings.get("discord_assistant_enabled") and (not settings.get("discord_assistant_auto") or self.focus.active):
             threading.Timer(4.0, self.dc_assistant.start).start()   # reconnect the Discord assistant if it was on
         elif settings.get("discord_assistant_auto"):                 # focus mode ended while Jarvis was closed
             settings.update({"discord_assistant_enabled": False, "discord_assistant_auto": False})
+        self.phone = phonelink.start(self)      # calls from the Jarvis app, if a phone is paired
         self.agent.start()
         self.worker.start()
         threading.Thread(target=self._watch_presence, daemon=True, name="presence").start()
@@ -469,6 +481,7 @@ class Api:
             "wake": {"model": settings.get("wake_model"), "phrase": speech.wake_phrase()},
             "ptt": {"key": settings.get("ptt_key"), "label": hotkey.label(settings.get("ptt_key"))},
             "phone": self._phone_info(),
+            "phone_app": phonelink.status(),
             "classroom": {"connected": google.connected("school")},
             "autostart": {"on": autostart.enabled()},
             "remote": {"host": settings.get("remote_host") or "", "devices": len(self._j.store.devices())},
@@ -485,6 +498,39 @@ class Api:
             return {"installed": True, "devices": [], "error": str(e)[:150]}
 
     # ---------- the phone, from the laptop dashboard (KDE Connect)
+    # ---------- the Jarvis app on the phone (pairing needs the cable, so only the laptop window offers these)
+    def _relink_phone(self):
+        if old := getattr(self._j, "phone", None):
+            old.stopped.set()
+        self._j.phone = phonelink.start(self._j)
+
+    def phone_pair(self):
+        try:
+            phonelink.pair()
+        except Exception as e:
+            log.warning("pairing failed: %s", type(e).__name__)
+            return str(e)[:200]
+        self._relink_phone()
+        self._j.store.log("remote", "Paired the Jarvis phone app")
+        return "Paired. Close Jarvis on the phone, open it again, then press Call Jarvis."
+
+    def phone_unpair(self):
+        try:
+            phonelink.unpair()
+        except Exception as e:
+            log.warning("unpairing failed: %s", type(e).__name__)
+            return str(e)[:200]
+        self._relink_phone()
+        self._j.store.log("remote", "Unpaired the Jarvis phone app")
+        return "Unpaired. That phone can't reach Jarvis any more."
+
+    def phone_test_ring(self):
+        try:
+            phonelink.ring("Hello, this is Jarvis.")
+        except Exception as e:
+            return str(e)[:200]
+        return "Ringing your phone."
+
     def phone_ring(self):
         try:
             return phone.ring()
@@ -555,6 +601,19 @@ class Api:
         job = self._j.worker.queue_task(task, kind)
         return f"Preparing a {kind} for {task['title']}. I'll tell you when it's ready." if job else \
             "That's already prepared or on its way."
+
+    def note(self, text, channel="jarvis"):
+        """A message from the app itself, put in the chat so it can be answered. It has no agent, which is how
+        Private mode knows to keep it away from a cloud AI (it can quote mail or school work)."""
+        text = str(text or "").strip()[:2000]
+        if not text:
+            return False
+        store, channel = self._j.store, str(channel or "jarvis")[:40]
+        last = store.recent_messages(1, channel)
+        if not (last and last[0]["text"] == text and time.time() - last[0]["ts"] < 60):   # the same thing twice in a row
+            store.add_message("assistant", text, None, channel)
+            self._j.emit("message", {"role": "assistant", "text": text, "sources": [], "channel": channel})
+        return True
 
     def builder_preview(self, approval_id):
         """Opens a clickable preview of the change waiting on that card, in the laptop's browser."""

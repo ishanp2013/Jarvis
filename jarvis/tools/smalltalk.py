@@ -26,6 +26,28 @@ def _name():
     return settings.get("assistant_name") or "Jarvis"
 
 
+_WHO = (r"(?:who (?:are|r) (?:you|u)|what are you|what's your name|whats your name|what is your name|introduce yourself"
+        r"|tell me about yourself)")
+
+
+def asks_who(text):
+    """True for "who are you" and the like."""
+    t = re.sub(r"\s+", " ", re.sub(r"[^\w' ]", "", text.lower())).strip()
+    return bool(re.match(rf"^(?:(?:hey|hi|yo|ok|okay|so|bro) )?{_WHO}(?: jarvis| bro)?$", t))
+
+
+def introduction(owner=None):
+    """How Jarvis says who he is, the same everywhere. `owner` is who he works for, if it isn't the listener."""
+    if owner is None:
+        owner = (settings.get("user_name") or "").strip().split(" ")[0]
+    return f"I am {_name()}, {owner + chr(39) + 's' if owner else 'your'} personal assistant. My developer is Ishan."
+
+
+def bot_introduction():
+    """The introduction for people writing to a bot: they aren't the one Jarvis works for, so it names them."""
+    return introduction((settings.get("user_name") or "").strip().split(" ")[0] or "my boss")
+
+
 def _capabilities():
     return ("I can open, close and arrange your apps, play music on Spotify, search the web with sources, "
             "find your files, check the weather, read and send email, manage your calendar and tasks, "
@@ -40,8 +62,7 @@ _RULES = [
      lambda: random.choice(["All systems running smoothly. How can I help?", "Fully operational and at your service.",
                             "Never better. What do you need?"])),
     (r"(?:what's up|whats up|sup|wassup)", lambda: "Just keeping an eye on things. What do you need?"),
-    (r"(?:who are you|what are you|what's your name|whats your name|what is your name|introduce yourself|tell me about yourself)",
-     lambda: f"I'm {_name()}, your personal desktop assistant, built by Ishan. Say 'what can you do' to hear what I can help with."),
+    (_WHO, introduction),
     (r"(?:what can you do|what do you do|help|help me|what are your (?:features|abilities|skills)|how can you help(?: me)?)", _capabilities),
     (r"(?:who (?:made|built|created) you|who is your (?:creator|maker))",
      lambda: "I was created by Ishan. I run right here on your PC, and everything stays on it unless you connect an online service."),

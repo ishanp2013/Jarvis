@@ -3,9 +3,19 @@
 A bot can't read or send as your personal account: it sees messages people send to the bot (or to
 groups it's in) and can reply to chats that have messaged it first. Jarvis remembers those chats by
 name so "send hi to Sam on Telegram" works after Sam has messaged your bot once."""
+import logging
+import re
+import threading
+import time
+
 import httpx
 
+from . import smalltalk
 from ..config import get_secret, settings
+
+log = logging.getLogger("telegram")
+_lock = threading.Lock()      # Telegram hands each message out once, to one caller at a time
+_me = {}
 
 
 def connected():
@@ -34,8 +44,27 @@ def _chat_name(chat):
 _recent = []  # messages already fetched this run (Telegram hands each one out only once)
 
 
+def _answer_who(message):
+    """"Who are you?" gets an answer by itself: in a private chat, or in a group when the bot is named."""
+    chat, text = message.get("chat") or {}, message.get("text") or ""
+    if time.time() - message.get("date", 0) > 600:          # an old message from while Jarvis was off
+        return
+    if chat.get("type") != "private":
+        if "name" not in _me:
+            _me["name"] = whoami().lower()
+        if _me["name"] not in text.lower():
+            return
+    if text.startswith("/start") or smalltalk.asks_who(re.sub(r"@\w+", "", text)):
+        _call("sendMessage", chat_id=chat["id"], text=smalltalk.bot_introduction())
+
+
 def updates(limit=20):
     """Recent messages sent to the bot. Also learns which chats it may reply to."""
+    with _lock:
+        return _updates(limit)
+
+
+def _updates(limit):
     res = _call("getUpdates", limit=100, timeout=0, allowed_updates=["message"])
     known = dict(settings.get("telegram_chats") or {})
     for u in res:
@@ -48,6 +77,11 @@ def updates(limit=20):
     if res:  # acknowledge, so Telegram stops resending them
         _call("getUpdates", offset=res[-1]["update_id"] + 1, limit=1, timeout=0)
         settings.update({"telegram_chats": known})
+    for u in res:
+        try:
+            _answer_who(u.get("message") or {})
+        except (RuntimeError, httpx.HTTPError, ValueError) as e:
+            log.warning("couldn't answer on Telegram: %s", type(e).__name__)
     del _recent[:-50]
     return _recent[-limit:]
 

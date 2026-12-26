@@ -33,6 +33,11 @@ class AssistantTests(unittest.TestCase):
         self.complete = p2.start()
         self.addCleanup(p2.stop)
 
+    def test_who_are_you_gets_the_same_introduction_without_the_ai(self):
+        r = self.a.handle(ZORO, "who are you?", now=T0)
+        self.assertEqual(r["send"][-1], "I am Jarvis, Ishan's personal assistant. My developer is Ishan.")
+        self.complete.assert_not_called()
+
     def test_first_message_gets_the_intro_then_a_reply(self):
         r = self.a.handle(ZORO, "yo jarvis wana chat", now=T0)
         self.assertEqual(len(r["send"]), 2)

@@ -1,0 +1,6 @@
+# the Firebase file belongs to your own project; build output is not source
+app/google-services.json
+.gradle/
+build/
+app/build/
+local.properties

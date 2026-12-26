@@ -311,10 +311,14 @@ The bot can read only channels it was invited to, and it **can't read your perso
 4. In each channel, type `/invite @YourBot`.
 5. Jarvis → **Connections → Slack**: paste the token and press **Connect**.
 
+While Jarvis is running, someone who writes `@YourBot who are you` in one of those channels gets an introduction back within about half a minute.
+
 ### Telegram (your own bot)
 1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token.
 2. Jarvis → **Connections → Telegram**: paste it and press **Connect**.
 3. People must message your bot once before Jarvis can reply to them.
+
+While Jarvis is running, the bot answers **"who are you"** (and `/start`) by itself, saying whose assistant it is, using the first name from Settings. Anyone who finds your bot can ask. It answers nothing else by itself.
 
 ### Notion
 1. Go to <https://www.notion.so/my-integrations> → **New integration** (Internal) and copy the token.
@@ -341,7 +345,7 @@ Locks and alarms are never touched.
 - **YouTube and YouTube Music:** open in your browser.
 - **Steam and Epic games:** found automatically.
 - **Weather:** Open-Meteo. Set your home city in Settings.
-- **Web search:** Google first, with other search engines filling in when Google returns too little. Answers come with sources, and no key is needed.
+- **Web search:** several free search engines (DuckDuckGo, Brave, Yahoo and others), with sources and no key.
 
 ---
 
@@ -403,6 +407,18 @@ Notes: they type `/jarvis` for every message, because the bot only sees the comm
 
 ## Your phone
 
+### Call Jarvis (Android app, from anywhere, free)
+Your own app (in `android/`) lets you talk to Jarvis from anywhere, and lets the laptop ring your phone. It needs no VPN and no shared Wi-Fi, only your own free Firebase project. Messages are encrypted between phone and laptop, and the database only lets in your paired phone.
+
+1. In the [Firebase console](https://console.firebase.google.com) create a project (free Spark plan) and add an Android app with the package name `com.jarvis.phone`. Put its `google-services.json` in `android/app/`.
+2. Create a **Realtime Database** (locked mode), and enable **Anonymous** sign-in under Authentication.
+3. In **Project settings → Service accounts**, generate a private key. Save it in `C:\JarvisKeys\`, and save your database address in `C:\JarvisKeys\database.txt`. Never share the key or put it in this folder.
+4. Build the app with Android Studio, or with Gradle and JDK 17 (`gradle assembleDebug`), and install the APK on your phone.
+5. Plug the phone in, choose **File transfer**, open the app until it says Ready, then in Jarvis press **Settings → Phone and background → Pair phone**.
+6. Unplug it, open the app and press **Call Jarvis**. The laptop has to be on, online and running Jarvis.
+
+**Jarvis calls you.** Turn on **I'm out** (same card), or say "I'm going out" and answer yes. While it's on, he rings your phone for deadline reminders, important messages and finished background tasks (not during quiet hours). Say "I'm back" to turn it off. What you say on a call is encrypted between phone and laptop; the short text of a ring goes through Firebase Cloud Messaging without that extra layer.
+
 ### A. Control the laptop from your phone (anywhere, through Tailscale)
 1. Install **Tailscale** on the laptop (<https://tailscale.com/download> or the Microsoft Store) and sign in with your personal account.
 2. Install **Tailscale** on your phone (Play Store) and sign in with the **same** account.
@@ -411,7 +427,7 @@ Notes: they type `/jarvis` for every message, because the bot only sees the comm
    tailscale serve --bg 8765
    ```
    If it asks to enable HTTPS, open the link it prints and allow it. This shares Jarvis only with your own Tailscale devices, not the internet.
-4. In Jarvis: **Settings → Phone and background → Pair a phone**. A 6-digit code and a QR code appear.
+4. In Jarvis: **Settings → Phone and background → Pair a phone** (this card appears once Tailscale is installed). A 6-digit code and a QR code appear.
 5. On the phone, open the address shown (`https://<laptop>.<tailnet>.ts.net`) in Chrome, or scan the QR code, then enter the code.
 6. Chrome menu **⋮ → Add to Home screen**, so Jarvis works like an app.
 

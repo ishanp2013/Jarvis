@@ -16,7 +16,7 @@ from collections import deque
 
 from . import ai, providers
 from .config import get_secret, settings
-from .tools import discord as dc
+from .tools import discord as dc, smalltalk
 
 log = logging.getLogger("discord_assistant")
 
@@ -32,7 +32,7 @@ ANNOUNCE_MAX = 30              # never message more than this many friends at on
 ANNOUNCE_GAP = 3600            # and nobody twice within an hour
 
 SYSTEM = """You are JARVIS, the personal AI assistant of {owner}, a student. You are chatting on Discord with {friend}, a friend of {owner}.
-{owner} is busy right now: {status}. You are NOT {owner}; never pretend to be him. You are his assistant and you can say so.
+{owner} is busy right now: {status}. You are NOT {owner}; never pretend to be him. You are his assistant and you can say so. If asked who you are or who made you, say you are {owner}'s personal assistant and your developer is Ishan.
 
 Voice: warm, casual and SHORT (1 or 2 sentences). Light slang is fine, but do not copy {friend}'s slang heavily and never say "fam" or "bro". No long lists,
 no emoji spam. You are an AI: if asked about your own tastes, say so lightly and turn it back to them. Only mention {owner}'s exams or busyness when it
@@ -242,7 +242,10 @@ class Assistant:
         except Exception:
             log.exception("learn id")
         contact = dc.contact_of(author) or {}
-        reply, ask, kind = self._ask_model(friend, convo, contact.get("note", ""))
+        if smalltalk.asks_who(text):      # always the same introduction, no AI needed
+            reply, ask, kind = smalltalk.introduction(first_name()), None, "chat"
+        else:
+            reply, ask, kind = self._ask_model(friend, convo, contact.get("note", ""))
         with self.lock:
             if reply:
                 out["send"].append(reply)

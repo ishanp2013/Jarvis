@@ -35,6 +35,7 @@ window.onJarvis = (kind, d) => {
     case "briefing": if (!$("#tab-today").classList.contains("hidden")) loadToday(); break;
     case "jobs": renderBg(d.jobs); break;
     case "paired": toast(`Paired ${d.name}.`); $("#pair-box").classList.add("hidden"); renderDevices(); break;
+    case "presence": S.user_out = d.out; $('[data-set="user_out"]').checked = d.out; break;
     case "game_mode": setGame(d.on);
       if (d.auto) toast(d.on ? `Game mode on${d.game ? " (" + d.game + ")" : ""}: listening paused.` : "Game mode off: listening again.");
       break;
@@ -318,7 +319,14 @@ function showApproval(p) {
 
 function doneApproval(d) { const el = $("#ap-" + d.id); if (el) el.remove(); }
 
-function toast(text) {
+// Messages from the app (an error, "ID saved" and so on) go into the open chat, so the user can reply to them.
+async function toast(text) {
+  if (!text) return;
+  try { if (api.note && await api.note(String(text), channel === "team" ? "jarvis" : channel) === true) return; } catch {}
+  popup(String(text));   // couldn't reach the chat: show it in the corner instead
+}
+
+function popup(text) {
   const t = document.createElement("div"); t.className = "toast"; t.textContent = text;
   $("#toasts").appendChild(t); setTimeout(() => t.remove(), 7000);
 }
@@ -504,12 +512,12 @@ async function refreshIntegrations(integ) {
     ["Robot vacuum", integ.vacuum.connected ? ["ok", "connected"] : !integ.vacuum.installed ? ["warn", "helper missing"] : ["muted", "not connected"]],
     ["Games", integ.games.count ? ["ok", `${integ.games.count} installed`] : ["muted", "none found"]],
     ["YouTube Music", ["ok", "browser"]],
-    ["Phone", !integ.phone.installed ? ["muted", "no KDE Connect"] : !integ.phone.devices.length ? ["warn", "not paired"]
+    ["Phone", integ.phone_app.paired ? ["ok", "Jarvis app paired"] : !integ.phone.installed ? ["muted", "not paired"] : !integ.phone.devices.length ? ["warn", "not paired"]
       : integ.phone.devices.some((d) => d.reachable) ? ["ok", integ.phone.devices[0].name] : ["warn", "not reachable"]],
     ["WhatsApp", integ.whatsapp.connected ? ["ok", S.confirm_sends ? "drafts" : "sends"] : ["muted", "off"]],
     ["Spotify", ["ok", "desktop app"]],
     ["Weather", ["ok", "Open-Meteo"]],
-    ["Web search", ["ok", "Google"]],
+    ["Web search", ["ok", "free, several engines"]],
     ["ElevenLabs", integ.elevenlabs.key ? ["ok", "key saved"] : ["muted", "no key"]],
   ];
   $("#integrations").innerHTML = "";
@@ -540,6 +548,8 @@ async function refreshIntegrations(integ) {
   $("#games-status").textContent = integ.games.count ? `${integ.games.count} games found in Steam and Epic.` : "No Steam or Epic games found.";
   $("#overlay-toggle").checked = integ.overlay.on;  $("#autostart-toggle").checked = integ.autostart.on;
   const ph = integ.phone;
+  $("#kde-card").classList.toggle("hidden", !ph.installed);
+  showPhoneApp(integ.phone_app);
   $("#phone-status").textContent = !ph.installed ? "KDE Connect isn't installed on this laptop."
     : !ph.devices.length ? "No phone paired in KDE Connect yet."
     : ph.devices.map((d) => `${d.name}: ${d.reachable ? "connected" : "not reachable"}`).join(", ");
@@ -738,8 +748,17 @@ async function renderDevices() {
   });
 }
 
+function showPhoneApp(p) {
+  $("#app-status").textContent = p.paired ? "Paired" : "Not paired";
+  if (p.missing) $("#app-out").textContent = p.missing;
+  $("#app-pair").textContent = p.paired ? "Pair again" : "Pair phone";
+  $("#app-ring").classList.toggle("hidden", !p.paired);
+  $("#app-unpair").classList.toggle("hidden", !p.paired);
+}
+
 async function renderRemote() {
   const r = await api.remote_status();
+  $("#remote-card").classList.toggle("hidden", !r.installed);
   $("#remote-status").textContent = !r.installed ? "Tailscale not installed" : !r.running ? "Tailscale installed, not signed in"
     : `Reachable at https://${r.host}`;
   renderDevices();
@@ -1002,6 +1021,14 @@ function wire() {
   $("#autostart-toggle").onchange = async (e) => { e.target.checked = await api.set_autostart(e.target.checked); };
   $("#restart-jarvis").onclick = async () => { toast("Restarting Jarvis… this window will close and reopen in a few seconds."); await api.restart_jarvis(); };
   $("#quit-jarvis").onclick = async () => { if (confirm("Close Jarvis completely? It will stop listening until you open it again.")) { toast("Closing Jarvis…"); await api.quit_jarvis(); } };
+  const phoneApp = async (button, working, action) => {
+    $("#app-out").textContent = working; button.disabled = true;
+    try { $("#app-out").textContent = await action(); }
+    finally { button.disabled = false; showPhoneApp((await api.integrations()).phone_app); }
+  };
+  $("#app-pair").onclick = (e) => phoneApp(e.target, "Pairing… keep the phone plugged in and unlocked.", () => api.phone_pair());
+  $("#app-ring").onclick = (e) => phoneApp(e.target, "Ringing…", () => api.phone_test_ring());
+  $("#app-unpair").onclick = (e) => { if (confirm("Unpair the phone? It won't be able to reach Jarvis until you pair it again.")) phoneApp(e.target, "Unpairing…", () => api.phone_unpair()); };
   $("#pair-start").onclick = async () => {
     const r = await api.pair_start();
     $("#pair-box").classList.remove("hidden");

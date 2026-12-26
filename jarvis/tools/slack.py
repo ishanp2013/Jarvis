@@ -2,8 +2,12 @@
 
 The bot only sees channels it was added to (/invite @YourBot in the channel), and posts as the bot,
 never as you. Token kept in Windows Credential Manager."""
+import re
+import time
+
 import httpx
 
+from . import smalltalk
 from ..config import get_secret, settings
 
 API = "https://slack.com/api/"
@@ -47,6 +51,25 @@ def _channel(name):
 
 
 _names = {}
+_seen = {}      # channel id -> the newest message already looked at
+_me = {}
+
+
+def answer_who():
+    """Answer "@TheBot who are you" in the channels the bot is in. Only messages sent from now on."""
+    if "id" not in _me:
+        _me["id"] = _call("auth.test")["user_id"]
+    tag = f"<@{_me['id']}>"
+    for c in channels():
+        if c["id"] not in _seen:
+            _seen[c["id"]] = f"{time.time():.6f}"
+            continue
+        new = _call("conversations.history", channel=c["id"], oldest=_seen[c["id"]], limit=20).get("messages", [])
+        for m in reversed(new):
+            _seen[c["id"]] = m["ts"]
+            text = m.get("text", "")
+            if not m.get("bot_id") and tag in text and smalltalk.asks_who(re.sub(r"<@\w+>", "", text)):
+                _call("chat.postMessage", http="POST", channel=c["id"], text=smalltalk.bot_introduction())
 
 
 def _user(uid):

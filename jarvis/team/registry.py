@@ -67,7 +67,7 @@ for _agent, _names in {
                  "spotify_play", "play_youtube", "games_installed", "launch_game", "look_at_screen", "clipboard_read",
                  "clipboard_copy", "home_devices", "home_control", "phone_find", "phone_open", "phone_notifications",
                  "power_laptop", "make_folder", "move_file", "copy_file", "rename_file", "delete_file", "list_folder",
-                 "run_command", "use_computer", "computer_confirm", "vacuum_status", "vacuum_start", "vacuum_control"],
+                 "run_command", "use_computer", "computer_confirm", "away_on", "vacuum_status", "vacuum_start", "vacuum_control"],
     "scout": ["web_search", "web_news", "read_webpage", "weather", "places_search", "github_notifications", "github_my_work",
               "github_repos", "github_repo_info", "notion_search", "notion_read", "drive_search", "drive_read"],
 }.items():
