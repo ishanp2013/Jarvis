@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jarvis: a voice assistant for your Windows laptop</title>
+<meta name="description" content="Say “Hey Jarvis” and he opens your apps, keeps track of homework, makes your files, blocks distractions and calls your phone. Free, for Windows 10 and 11.">
+<meta name="theme-color" content="#0a0a0d">
+<meta property="og:title" content="Jarvis: a voice assistant for your Windows laptop">
+<meta property="og:description" content="He runs your laptop, keeps track of homework and calls your phone. Free, for Windows 10 and 11.">
+<meta property="og:image" content="https://ishanp2013.github.io/Jarvis/img/share.jpg">
+<link rel="icon" href="img/icon.png">
+<link rel="preload" href="saira.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css?v=a2bf3681">
+<script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<div id="loader" role="status" aria-label="Loading"><div class="load-core"></div><p id="load-num">0</p></div>
+<canvas id="gl" aria-hidden="true"></canvas>
+<div id="labels" aria-hidden="true"></div>
+<p id="hint" aria-hidden="true"></p>
+
+<header>
+  <a class="brand" href="#hero">Jarvis</a>
+  <nav aria-label="Main"><a href="#voice">Meet him</a><a href="#features">Features</a><a href="#setup">Set up</a><a href="https://github.com/ishanp2013/Jarvis">GitHub</a></nav>
+</header>
+
+<main id="main">
+
+<section id="hero" data-ch="hero" style="--len:1.7">
+  <div class="stage"><div class="copy left">
+    <h1><span class="w"><span>An assistant</span></span> <span class="w"><span>who runs</span></span> <span class="w"><span>your laptop.</span></span></h1>
+    <p class="lead fade">Say “Hey Jarvis” and talk normally. He opens your apps, keeps track of homework, makes your files and calls your phone.</p>
+    <p class="acts fade"><a class="btn" href="#setup">Get Jarvis</a><a class="btn quiet" href="#voice">Meet him</a></p>
+    <p class="small fade">Free, for Windows 10 and 11</p>
+  </div></div>
+</section>
+
+<section id="voice" data-ch="voice" style="--len:4.2">
+  <div class="stage">
+    <div class="copy left steps">
+      <div class="step"><h2>Just talk to him.</h2><p>Wake him with “Hey Jarvis”, or hold any key you choose. Your speech is turned into text on your own laptop.</p></div>
+      <div class="step"><h2>Cut him off. He won’t mind.</h2><p>Say “Hey Jarvis” again, or press Esc, and he stops. After he answers, you can keep talking without repeating his name.</p></div>
+      <div class="step"><h2>Pick his manners.</h2><p>Six personalities change how he talks, never what he can do. Try them:</p>
+        <div class="chips" id="moods" role="group" aria-label="Personality"><button aria-pressed="true" data-m="jarvis">Jarvis</button><button data-m="normal">Normal</button><button data-m="helpful">Helpful</button><button data-m="kind">Kind</button><button data-m="polite">Polite</button><button data-m="toxic">Toxic</button></div>
+        <div class="talk"><p class="q">“Is my desktop messy?”</p><p class="a" id="mood-out" aria-live="polite">It holds forty-one icons, sir. I would call it a collection.</p><p class="small">Example replies</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="team" data-ch="team" style="--len:3.4">
+  <div class="stage"><div class="copy left low">
+    <h2>He has a team.</h2>
+    <p>You talk to Jarvis. He hands the work to five specialists, and each one can only use its own tools.</p>
+    <div class="chips team" id="team-pick" role="group" aria-label="Specialists">
+      <button data-t="0" style="--c:#6fb1ff">Scholar</button><button data-t="1" style="--c:#ff8a5c">Forge</button><button data-t="2" style="--c:#c08bff">Herald</button><button data-t="3" style="--c:#4fe3a1">Operator</button><button data-t="4" style="--c:#ffd54a">Scout</button></div>
+    <div class="who" id="who" aria-live="polite"><h3>Choose a specialist</h3><p>Or drag the ring to spin it.</p></div>
+  </div></div>
+</section>
+
+<section id="screen" data-ch="screen" style="--len:5">
+  <div class="stage"><div class="copy left steps narrow">
+    <div class="step"><h2>Today</h2><p>What came in, what’s due and what he did while you were away. When you come back, he tells you out loud.</p></div>
+    <div class="step"><h2>Team</h2><p>Chat with Jarvis or go straight to one specialist, and watch them pass work to each other.</p></div>
+    <div class="step"><h2>Focus</h2><p>Your block list, your allow list and how strict he should be.</p></div>
+    <div class="step"><h2>Settings</h2><p>His name for you, his voice, his personality and which AI he thinks with.</p></div>
+    <p class="small">Real screens, with example names and homework</p>
+  </div></div>
+  <div class="shots"><img src="img/today.webp" alt="The Today tab with a briefing, tasks, messages and schedule" loading="lazy" width="1440" height="900"><img src="img/team.webp" alt="The Team tab with a chat between you and Jarvis" loading="lazy" width="1440" height="900"></div>
+</section>
+
+<section id="school" data-ch="school" style="--len:4.4">
+  <div class="stage"><div class="copy right steps">
+    <div class="step"><h2>He reads the class messages.</h2><p>Every 45 minutes he checks the places you connect, such as Google Classroom, email and class groups. “Next Thursday” becomes a real date on your task list.</p></div>
+    <div class="step"><h2>Then he makes a first draft.</h2><p>PowerPoint decks with speaker notes, Word reports, study notes, revision sheets and spreadsheets, researched and saved in a folder. A presentation takes about 3 to 5 minutes.</p></div>
+    <div class="step"><h2>You finish it.</h2><p>It’s a draft, and AI gets things wrong. Read it, fix it and make it yours. Jarvis never hands anything in.</p></div>
+  </div></div>
+</section>
+
+<section id="focus" data-ch="focus" style="--len:3.8">
+  <div class="stage"><div class="copy left">
+    <h2>Nothing gets past him.</h2>
+    <p>Focus mode pauses notifications, closes the apps you listed and keeps blocked websites shut. In strict mode, he wants a real reason first.</p>
+    <p class="acts"><button class="btn" id="throw">Throw a distraction</button></p>
+    <div class="talk"><p class="q" id="block-q">“Let me open YouTube, I’m bored.”</p><p class="a" id="block-a" aria-live="polite">Blocked. Bored isn’t a reason.</p><p class="small">Example, in strict mode</p></div>
+  </div></div>
+</section>
+
+<section id="phone" data-ch="phone" style="--len:4.6">
+  <div class="stage"><div class="copy right steps">
+    <div class="step"><h2>Leave the house.</h2><p>Tell him you’re going out. When something comes up, like a deadline or a finished task, he calls your phone.</p></div>
+    <div class="step"><h2>Or call him.</h2><p>Open the Jarvis app on your Android phone and talk to your laptop from anywhere. No VPN, and no shared Wi-Fi.</p>
+      <p class="acts"><button class="btn" id="ring">Ring the phone</button></p></div>
+    <div class="step"><h2>Only your phone gets in.</h2><p>You pair it once with a cable. What you say on a call is encrypted between the phone and the laptop.</p><p class="small">The app takes some extra setup, with your own free Firebase project</p></div>
+  </div></div>
+</section>
+
+<section id="features" class="flow" data-ch="features">
+  <div class="wrap">
+    <div class="find"><h2>Everything he can do</h2>
+      <label for="q">Search the list</label><input id="q" type="search" placeholder="music, email, vacuum…" autocomplete="off">
+      <div class="chips" id="tags" role="group" aria-label="Filter by area"><button aria-pressed="true" data-g="">All</button><button data-g="laptop">Laptop</button><button data-g="school">School</button><button data-g="messages">Messages</button><button data-g="home">Home and phone</button><button data-g="ai">How he works</button></div>
+      <div class="say"><p class="small">You could say</p><p id="say" aria-live="polite">“Notepad on the left and Chrome on the right.”</p></div>
+    </div>
+    <ul class="list" id="list">
+      <li data-g="laptop" data-s="Notepad on the left and Chrome on the right."><h3>Apps and windows</h3><p>Opens, closes, switches and arranges them.</p></li>
+      <li data-g="laptop" data-s="Find the presentation I was working on yesterday."><h3>Finding files</h3><p>Describe a file instead of remembering its name.</p></li>
+      <li data-g="laptop" data-s="In Word, make the heading bold."><h3>Screen control</h3><p>Works through a job step by step in ordinary apps. Esc stops him.</p></li>
+      <li data-g="laptop" data-s="Explain this error."><h3>Seeing your screen</h3><p>Answers questions about what’s in front of you.</p></li>
+      <li data-g="laptop" data-s="Play my liked songs."><h3>Music and video</h3><p>Spotify, YouTube and YouTube Music. A free Spotify account works.</p></li>
+      <li data-g="laptop" data-s="Play Rocket League."><h3>Games</h3><p>Starts Steam and Epic games, then stops listening so they run smoothly.</p></li>
+      <li data-g="laptop" data-s="Translate what I copied into French."><h3>Clipboard</h3><p>Reads, summarises or translates what you copied.</p></li>
+      <li data-g="laptop" data-s="When I say study mode, close Discord and play lo-fi."><h3>Routines</h3><p>One phrase for several steps.</p></li>
+      <li data-g="school" data-s="What’s due this week?"><h3>Homework tracking</h3><p>Finds assignments and tests, and reminds you before they’re due.</p></li>
+      <li data-g="school" data-s="Make a 10-slide presentation about volcanoes."><h3>Presentations and notes</h3><p>Drafts slides, documents, revision sheets and spreadsheets.</p></li>
+      <li data-g="school" data-s="Create a racing game in HTML."><h3>Code files</h3><p>Writes small games and scripts, and never runs them himself.</p></li>
+      <li data-g="school" data-s="Start focus mode for 45 minutes."><h3>Focus mode</h3><p>Blocks the apps and websites you choose.</p></li>
+      <li data-g="school" data-s="What did I miss?"><h3>Briefings</h3><p>A short spoken summary when you come back to your laptop.</p></li>
+      <li data-g="messages" data-s="Do I have any unread emails?"><h3>Email and calendar</h3><p>Gmail, Google Calendar and Outlook.</p></li>
+      <li data-g="messages" data-s="Has Sam replied on WhatsApp?"><h3>WhatsApp</h3><p>Checks chats and sends messages through WhatsApp on your laptop.</p></li>
+      <li data-g="messages" data-s="Tell him yes, 8 works."><h3>Discord assistant</h3><p>Your own bot answers friends while you’re busy, and asks you when it isn’t sure.</p></li>
+      <li data-g="messages" data-s="Check my GitHub notifications."><h3>More accounts</h3><p>Slack, Telegram, GitHub, Notion and Google Drive.</p></li>
+      <li data-g="home" data-s="I’m going out."><h3>Phone calls</h3><p>He calls you, or you call him.</p></li>
+      <li data-g="home" data-s="Find my phone."><h3>Your phone, from the laptop</h3><p>Rings it, opens apps on it and reads its notifications, using KDE Connect.</p></li>
+      <li data-g="home" data-s="Clean the kitchen."><h3>Robot vacuum</h3><p>Starts, stops and sends home an Ecovacs Deebot.</p></li>
+      <li data-g="home" data-s="Turn off the bedroom lights."><h3>Smart home</h3><p>Controls devices in Home Assistant. Locks and alarms are off limits.</p></li>
+      <li data-g="home" data-s="Find ramen near me with at least 4 stars."><h3>Places and reviews</h3><p>Ratings and real reviews from Google Places, with your own key.</p></li>
+      <li data-g="ai" data-s="Research the big news stories and find me a good restaurant."><h3>Several jobs at once</h3><p>Splits up a long request and works in the background.</p></li>
+      <li data-g="ai" data-s="Search the web for the newest Python version."><h3>Web research</h3><p>Looks things up and tells you the sources.</p></li>
+      <li data-g="ai" data-s="Remember that my maths test is on Monday."><h3>Memory</h3><p>Remembers what you ask him to.</p></li>
+      <li data-g="ai" data-s="Add a clock to the interface."><h3>Changing himself</h3><p>Builds the change in a copy and shows you a preview. You say yes or no.</p></li>
+    </ul>
+    <p id="none" hidden>Nothing matches that. Try a shorter word.</p>
+  </div>
+</section>
+
+<section id="setup" class="flow" data-ch="setup">
+  <div class="wrap">
+    <div class="head"><h2>Set him up</h2><p>You need Windows 10 or 11, a microphone and about 1.5 GB of free space. It takes four steps.</p>
+      <p class="acts"><a class="btn" href="https://github.com/ishanp2013/Jarvis/archive/refs/heads/main.zip">Download Jarvis</a><a class="btn quiet" href="https://github.com/ishanp2013/Jarvis#install-step-by-step">Read the full guide</a></p></div>
+    <ol class="do">
+      <li><h3>Install Python 3.11</h3><p>Get it from <a href="https://www.python.org/downloads/">python.org</a> or the Microsoft Store, and tick “Add python.exe to PATH”. This should then print a 3.11 version:</p><div class="code"><code>py -3.11 --version</code><button data-copy>Copy</button></div></li>
+      <li><h3>Get the files</h3><p>Use the download button and unzip the folder somewhere permanent. Or, with Git:</p><div class="code"><code>git clone https://github.com/ishanp2013/Jarvis.git</code><button data-copy>Copy</button></div></li>
+      <li><h3>Run the setup</h3><p>Open the Jarvis folder and double-click <b>setup.bat</b>. It installs what he needs and downloads his wake word and speech models, about 160 MB, once.</p></li>
+      <li><h3>Say hello</h3><p>Double-click <b>Jarvis.bat</b>, allow the microphone and wait for “Standing by”. Then say “Hey Jarvis, open YouTube”. Simple commands like this already work without any AI.</p></li>
+    </ol>
+    <div class="brain">
+      <div><h2>Give him a brain</h2><p>For real conversations he needs an AI model. You can use an online one, or run a free one on your own laptop with <a href="https://ollama.com">Ollama</a>. Which is closest to yours?</p>
+        <div class="chips" id="pcs" role="group" aria-label="Your computer"><button data-p="0">No graphics card</button><button data-p="1" aria-pressed="true">NVIDIA, 6 to 8 GB</button><button data-p="2">NVIDIA, 8 GB or more</button><button data-p="3">I’d rather use an online AI</button></div></div>
+      <div class="pick" id="pick" aria-live="polite"><h3>qwen2.5:7b</h3><p>Fast, and good at using his tools. About 4.7 GB.</p><div class="code"><code>ollama pull qwen2.5:7b</code><button data-copy>Copy</button></div><p class="small">Then choose Ollama in Settings, AI model.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="safe" class="flow" data-ch="safe">
+  <div class="wrap">
+    <h2>What he won’t do</h2>
+    <div class="cols">
+      <div><h3>Send things on his own</h3><p>A message goes out only when your own words ask for it. If the idea was his, you get a card to approve first.</p></div>
+      <div><h3>Obey strangers</h3><p>Orders hidden inside an email or a web page are treated as text to read, not as something to do.</p></div>
+      <div><h3>Delete for good</h3><p>Deleting always asks first, and files go to the Recycle Bin.</p></div>
+      <div><h3>Share your private things</h3><p>Private mode is on from the start. It keeps email, calendar, tasks and messages away from online AI.</p></div>
+    </div>
+    <div class="faq">
+      <details><summary>Is he really free?</summary><p>Yes. Jarvis costs nothing, and he works with free AI models, including ones that run on your own laptop. Some online AI services charge for use, but only if you choose one of those.</p></details>
+      <details><summary>Does he need the internet?</summary><p>The wake word, speech recognition and many simple commands work without it. His usual voice, web search and online accounts need it. There’s an offline Windows voice to switch to.</p></details>
+      <details><summary>Does he work on a Mac?</summary><p>No, only on Windows 10 and 11. The phone app is for Android.</p></details>
+      <details><summary>Is this from the films?</summary><p>No. It’s a teenager’s own project, inspired by the idea. It has no connection to Marvel or Disney.</p></details>
+    </div>
+  </div>
+</section>
+
+<section id="outro" data-ch="outro" style="--len:2.2">
+  <div class="stage"><div class="copy center">
+    <h2 class="big">Good morning, sir.</h2>
+    <p>Built and tested by one teenager, one idea at a time.</p>
+    <p class="acts"><a class="btn" href="https://github.com/ishanp2013/Jarvis/archive/refs/heads/main.zip">Download Jarvis</a><a class="btn quiet" href="https://github.com/ishanp2013/Jarvis">See the code</a></p>
+  </div></div>
+</section>
+</main>
+
+<footer><div class="wrap"><p>3D models and textures by <a href="https://polyhaven.com">Poly Haven</a>, free to use under CC0. Typeface: Saira. Made with three.js, GSAP and Lenis.</p><p><a href="#hero">Back to the start</a></p></div></footer>
+<script type="module" src="app.js?v=177e4ffe"></script>
+</body>
+</html>
