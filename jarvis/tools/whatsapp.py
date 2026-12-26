@@ -185,13 +185,13 @@ def _session(work):
     try:
         grid = None
         if not was_min:
-            grid = client.ElementFromHandle(hwnd).FindFirst(U.TreeScope_Descendants, cond)
+            grid = client.ElementFromHandle(hwnd).FindFirst(U.TreeScope_Descendants, cond) or None
         if grid is None:
             win32gui.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE: whatever you're typing in keeps the focus
             deadline = time.time() + 6
             while grid is None and time.time() < deadline:
                 time.sleep(0.5)
-                grid = client.ElementFromHandle(hwnd).FindFirst(U.TreeScope_Descendants, cond)
+                grid = client.ElementFromHandle(hwnd).FindFirst(U.TreeScope_Descendants, cond) or None
         if grid is None:
             raise ReadError("I couldn't find the chat list in WhatsApp. If it's showing a login code or an update, finish that first.")
         return work(client, U, client.ElementFromHandle(hwnd), grid)
@@ -318,10 +318,14 @@ def _panel_tokens(panel):
 
 
 def _compose(client, U, root, chat):
-    """The message box of the open chat, if that chat is `chat` (WhatsApp labels it "Type a message to <chat>")."""
-    cond = client.CreateAndCondition(client.CreatePropertyCondition(U.UIA_ControlTypePropertyId, 50004),
-                                     client.CreatePropertyCondition(U.UIA_NamePropertyId, f"Type a message to {chat}"))
-    return root.FindFirst(U.TreeScope_Descendants, cond)
+    """The message box of the open chat, if that chat is `chat`. WhatsApp labels it "Type a message to <chat>", or
+    "Type a message to group <chat>" for a group."""
+    for label in (f"Type a message to {chat}", f"Type a message to group {chat}"):
+        cond = client.CreateAndCondition(client.CreatePropertyCondition(U.UIA_ControlTypePropertyId, 50004),
+                                         client.CreatePropertyCondition(U.UIA_NamePropertyId, label))
+        if box := root.FindFirst(U.TreeScope_Descendants, cond):      # "not found" is an empty pointer, not None
+            return box
+    return None
 
 
 def _open(client, U, root, row, chat, wait=6):
@@ -348,7 +352,7 @@ def _open(client, U, root, row, chat, wait=6):
 
 def _open_chat_name(client, U, root):
     """The name of the chat open right now (from its message box), or None."""
-    e = root.FindFirst(U.TreeScope_Descendants, client.CreatePropertyCondition(U.UIA_ControlTypePropertyId, 50004))
+    e = root.FindFirst(U.TreeScope_Descendants, client.CreatePropertyCondition(U.UIA_ControlTypePropertyId, 50004)) or None
     edits = root.FindAll(U.TreeScope_Descendants, client.CreatePropertyCondition(U.UIA_ControlTypePropertyId, 50004)) \
         if e is None or not (e.CurrentName or "").startswith("Type a message to ") else None
     if edits is not None:
@@ -357,7 +361,9 @@ def _open_chat_name(client, U, root):
             if (edits.GetElement(i).CurrentName or "").startswith("Type a message to "):
                 e = edits.GetElement(i)
                 break
-    return (e.CurrentName or "")[len("Type a message to "):] if e is not None else None
+    if not e:
+        return None
+    return (e.CurrentName or "")[len("Type a message to "):].removeprefix("group ")
 
 
 def read_chat(name):
@@ -378,7 +384,7 @@ def read_chat(name):
         panel = box
         for _ in range(40):  # up to the part of the window that holds this chat, but not the chat list
             parent = walker.GetParentElement(panel)
-            if parent is None or parent.FindFirst(U.TreeScope_Descendants, chat_list):
+            if not parent or parent.FindFirst(U.TreeScope_Descendants, chat_list):
                 break
             panel = parent
         msgs = parse_messages(_panel_tokens(_cached_tree(client, U, panel)))
