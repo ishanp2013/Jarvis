@@ -35,6 +35,11 @@ public class MainActivity extends Activity {
         call.setTextSize(24);
         call.setOnClickListener(v -> startActivity(new Intent(this, TalkActivity.class)));
         page.addView(call, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 220));
+        Button screen = new Button(this);
+        screen.setText("See my laptop's screen");
+        screen.setTextSize(20);
+        screen.setOnClickListener(v -> startActivity(new Intent(this, ScreenActivity.class)));
+        page.addView(screen, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 200));
         Link.signIn(this, null);
         Link.load(this);
 

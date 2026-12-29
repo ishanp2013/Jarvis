@@ -2,6 +2,7 @@ package com.jarvis.phone;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -32,10 +33,12 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Locale;
+import org.json.JSONException;
 import org.json.JSONObject;
 
-/** A call to Jarvis: you talk, he answers, then he listens again. */
+/** A call with Jarvis: you talk, he answers, then he listens again. When he was the one who called, he speaks first. */
 public class TalkActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ArrayDeque<JSONObject> toPlay = new ArrayDeque<>();
@@ -48,9 +51,26 @@ public class TalkActivity extends Activity {
     private MediaPlayer player;
     private TextView status, log, heard;
     private ScrollView scroll;
-    private Button talk;
+    private Button talk, look;
+    private LinearLayout page;
+    private ScreenView screen;               // the laptop's screen, while it's open in this call
     private long offset, seen;
-    private boolean listening, waiting, playing;
+    private boolean listening, waiting, playing, unlocking, visible;
+    private final HashSet<String> handled = new HashSet<>();      // answers already taken in, by their id
+    private boolean fresh;                   // the listener was just opened again, so what it brings now had been missed
+    private int missed;
+    private String about;                    // why he called, until you've said something back
+    /** Ask for the answers again every few seconds: after a dip in the internet the open line can stay silent without saying so. */
+    private final Runnable check = new Runnable() {
+        @Override public void run() {
+            if (root == null || replies == null) return;
+            fresh = true;
+            root.child("down").removeEventListener(replies);
+            root.child("down").addChildEventListener(replies);
+            handler.postDelayed(() -> fresh = false, 1500);
+            handler.postDelayed(this, waiting ? 5000 : 15000);
+        }
+    };
     private final Runnable noAnswer = () -> {
         waiting = false;
         status.setText("No answer yet. Tap Talk to try again.");
@@ -59,8 +79,10 @@ public class TalkActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        String opening = getIntent().getStringExtra("opening");
+        if (opening != null) setShowWhenLocked(true);        // an answered call: his words may be heard on a locked phone
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        LinearLayout page = new LinearLayout(this);
+        page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(Color.rgb(9, 6, 3));
         page.setPadding(48, 80, 48, 48);
@@ -78,6 +100,10 @@ public class TalkActivity extends Activity {
         talk.setTextSize(22);
         talk.setOnClickListener(v -> listen());
         page.addView(talk, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 200));
+        look = new Button(this);
+        look.setText("See the screen");
+        look.setOnClickListener(v -> showScreen(screen == null));
+        page.addView(look);
         Button end = new Button(this);
         end.setText("End call");
         end.setOnClickListener(v -> finish());
@@ -85,28 +111,79 @@ public class TalkActivity extends Activity {
         setContentView(page);
 
         link = Link.load(this);
-        if (link == null) {
+        if (link == null && opening == null) {
             status.setText("Not paired yet. Plug into the laptop and pair first.");
             talk.setEnabled(false);
+            look.setEnabled(false);
             return;
         }
-        phoneVoice = new TextToSpeech(this, r -> { });
+        if (opening != null) {
+            about = opening;
+            add("Jarvis: " + opening);
+            try {
+                toPlay.add(new JSONObject().put("type", "reply").put("text", opening));
+            } catch (JSONException ignored) {
+            }
+            playing = true;                  // he goes first: nothing else plays or listens until he has finished
+        }
+        phoneVoice = new TextToSpeech(this, r -> handler.post(() -> {
+            if (opening != null && phoneVoice != null) playNext();
+        }));
         phoneVoice.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String id) { }
             @Override public void onDone(String id) { handler.post(TalkActivity.this::played); }
             @Override public void onError(String id) { handler.post(TalkActivity.this::played); }
         });
+        if (link == null) {
+            talk.setEnabled(false);
+            look.setEnabled(false);
+            return;
+        }
         status.setText("Connecting…");
-        Link.signIn(this, this::connect);
+        Link.signIn(this, () -> { if (!isDestroyed()) connect(); });
+        if (locked()) unlock(null);
+    }
+
+    // ---------- on a locked phone he can be heard, but only you can talk to him or see the laptop
+    private boolean locked() {
+        return getSystemService(KeyguardManager.class).isKeyguardLocked();
+    }
+
+    private void unlock(Runnable then) {
+        if (unlocking) return;
+        unlocking = true;
+        if (!playing) status.setText("Unlock your phone to talk back.");
+        getSystemService(KeyguardManager.class).requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
+            @Override public void onDismissSucceeded() {
+                handler.postDelayed(() -> {             // give this page a moment to come back to the front
+                    unlocking = false;
+                    if (!visible) finish();             // you went somewhere else: never listen from the background
+                    else if (then != null) then.run();
+                    else if (!playing && !waiting) listen();
+                }, 400);
+            }
+            @Override public void onDismissCancelled() { stayed(); }
+            @Override public void onDismissError() { stayed(); }
+        });
+    }
+
+    private void stayed() {
+        unlocking = false;
+        if (!visible) finish();
+        else if (!playing) status.setText("Unlock your phone, then tap Talk to answer back.");
     }
 
     private void connect() {
         root = FirebaseDatabase.getInstance(link.db).getReference();
-        offsetListener = value(s -> offset = s.getValue(Long.class) == null ? 0 : s.getValue(Long.class));
+        offsetListener = value(s -> {
+            offset = s.getValue(Long.class) == null ? 0 : s.getValue(Long.class);
+            if (screen != null) screen.clock(offset);
+        });
         root.getDatabase().getReference(".info/serverTimeOffset").addValueEventListener(offsetListener);
         seenListener = value(s -> {
             boolean first = seen == 0;
             seen = s.getValue(Long.class) == null ? 0 : s.getValue(Long.class);
+            if (first && playing) return;
             if (first && online()) listen();
             else if (first) status.setText("Jarvis is offline. Is the laptop on?");
         });
@@ -119,7 +196,31 @@ public class TalkActivity extends Activity {
             @Override public void onCancelled(DatabaseError e) { status.setText("This phone isn't allowed in. Pair it again."); }
         };
         // anything left over from an earlier call is thrown away before listening for answers
-        root.child("down").removeValue((e, r) -> root.child("down").addChildEventListener(replies));
+        root.child("down").removeValue((e, r) -> {
+            if (isDestroyed()) return;
+            root.child("down").addChildEventListener(replies);
+            handler.postDelayed(check, 15000);
+        });
+    }
+
+    /** Opens or closes the laptop's screen above what's being said. The call goes on as normal. */
+    private void showScreen(boolean on) {
+        if (root == null || on == (screen != null)) return;
+        if (on && locked()) {
+            unlock(() -> showScreen(true));
+            return;
+        }
+        look.setText(on ? "Hide the screen" : "See the screen");
+        if (!on) {
+            page.removeView(screen);         // taking it off the page stops the video
+            screen = null;
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            return;
+        }
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        screen = new ScreenView(this, note -> { if (!note.isEmpty()) heard.setText(note); else heard.setText(""); });
+        page.addView(screen, 1, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 2));
+        screen.start(link, root, offset);
     }
 
     private interface Got {
@@ -139,6 +240,10 @@ public class TalkActivity extends Activity {
 
     private void listen() {
         if (root == null || listening) return;
+        if (locked()) {
+            unlock(null);
+            return;
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
             return;
@@ -170,10 +275,16 @@ public class TalkActivity extends Activity {
     private void send(String text) {
         try {
             JSONObject m = new JSONObject().put("text", text).put("ts", System.currentTimeMillis() + offset);
+            if (missed > 0) m.put("missed", missed);         // for the laptop's log
+            missed = 0;
+            if (about != null) m.put("about", about);
+            about = null;
             root.child("up").push().child("m").setValue(link.seal(m));
             add("You: " + text);
             status.setText("Sending…");
             waiting = true;
+            handler.removeCallbacks(check);
+            handler.postDelayed(check, 5000);
             handler.removeCallbacks(noAnswer);
             handler.postDelayed(noAnswer, 120000);
         } catch (Exception e) {
@@ -184,15 +295,18 @@ public class TalkActivity extends Activity {
     private void receive(DataSnapshot s) {
         String sealed = s.child("m").getValue(String.class);
         s.getRef().removeValue();
-        if (sealed == null) return;
+        if (sealed == null || !handled.add(s.getKey())) return;
+        if (fresh) missed++;
         try {
             JSONObject m = link.unseal(sealed);
-            if ("reply".equals(m.getString("type"))) {
+            boolean show = "screen".equals(m.getString("type"));
+            if (show) showScreen(true);
+            if (show || "reply".equals(m.getString("type"))) {
                 waiting = false;
                 handler.removeCallbacks(noAnswer);
                 add("Jarvis: " + m.getString("text"));
             } else {
-                status.setText("Jarvis is thinking…");
+                status.setText(m.getString("text"));
             }
             toPlay.add(m);
             if (!playing) playNext();
@@ -209,7 +323,7 @@ public class TalkActivity extends Activity {
             listening = false;
         }
         playing = true;
-        status.setText("reply".equals(m.optString("type")) ? "Jarvis is speaking…" : "Jarvis is thinking…");
+        status.setText(!"wait".equals(m.optString("type")) ? "Jarvis is speaking…" : m.optString("text"));
         String audio = m.optString("audio");
         try {
             if (audio.isEmpty()) throw new IllegalStateException("no audio");
@@ -224,7 +338,9 @@ public class TalkActivity extends Activity {
             player.start();
         } catch (Exception e) {
             phoneVoice.setLanguage(Locale.UK);
-            phoneVoice.speak(m.optString("text"), TextToSpeech.QUEUE_FLUSH, null, "say");
+            // no voice on this phone: his words are on the screen, so carry on after a moment
+            if (phoneVoice.speak(m.optString("text"), TextToSpeech.QUEUE_FLUSH, null, "say") != TextToSpeech.SUCCESS)
+                handler.postDelayed(this::played, 3000);
         }
     }
 
@@ -284,14 +400,23 @@ public class TalkActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        visible = true;
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
+        visible = false;
+        if (unlocking) return;               // the fingerprint screen is in front for a moment
+        if (screen != null) screen.stop();
         finish();                            // leaving the screen ends the call: the microphone never stays on
     }
 
     @Override
     protected void onDestroy() {
-        handler.removeCallbacks(noAnswer);
+        handler.removeCallbacksAndMessages(null);
         if (root != null && replies != null) {
             root.child("down").removeEventListener(replies);
             root.child("status/seen").removeEventListener(seenListener);

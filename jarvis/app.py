@@ -58,6 +58,7 @@ class Jarvis:
         self.speaker = speech.Speaker(self._on_speaking, lambda m: self.emit("warning", {"text": m}),
                                       lambda v: self.emit("voice_level", {"rms": round(v, 3)}))
         self.brain = Brain(self.store, self.emit, self.speak, lambda: self.listener)
+        self.brain.is_speaking = lambda: self.speaker.speaking
         self.focus = Focus(judge=lambda system, prompt: ai.complete(system, prompt, kind="chat", max_tokens=200),
                            say=lambda text: self.speak(text), notify=self.notify)
         self.brain.focus = self.focus
@@ -329,6 +330,7 @@ class Jarvis:
                                               self._ptt_down, self._ptt_up)
         if settings["tts_provider"] == "edge":  # first request pays a ~2 s connection setup; do it now
             threading.Thread(target=lambda: speech.synth_edge("Ready."), daemon=True).start()
+        self.brain.extras.start_clock()
         self.emit("state", {"state": "loading speech model"})
         try:
             self.stt.warm()
@@ -386,8 +388,23 @@ class Jarvis:
         self.brain.interrupt()
         if self.listener.ptt_begin():
             self.emit("wake", {})
+        self._drawing = threading.Event()
+        threading.Thread(target=self._follow_mouse, args=(self._drawing,), daemon=True).start()
+
+    def _follow_mouse(self, done):
+        """While the talk key is held: if the mouse circles something, that is what "this" means."""
+        import ctypes
+        from ctypes import wintypes
+        point, path = wintypes.POINT(), []
+        while not done.wait(0.03) and len(path) < 2000:
+            ctypes.windll.user32.GetPhysicalCursorPos(ctypes.byref(point))
+            if not path or path[-1] != (point.x, point.y):
+                path.append((point.x, point.y))
+        self.brain.extras.mouse_drew(path)
 
     def _ptt_up(self):
+        if drawing := getattr(self, "_drawing", None):
+            drawing.set()
         if self.listener:
             self.listener.ptt_end()
 
@@ -440,6 +457,9 @@ class Jarvis:
     def stop_all(self):
         self.speaker.stop()
         self.brain.interrupt()
+        if self.brain.jobs:          # the Stop button and Esc also end what he's doing in the background
+            self.brain.jobs.stop()
+        self.brain.asked = self.brain.sites.setup = None
         if self.listener:
             self.listener.cancel_listen()
         self.voice_turn = False
@@ -551,7 +571,54 @@ class Api:
 
     # ---------- tasks and the background agent
     def tasks(self):
-        return self._j.agent.task_list()
+        from .agent import dates
+        maybe = self._j.store.tasks(("maybe",))
+        for t in maybe:
+            t["due_text"] = dates.say(t["due"])
+        return self._j.agent.task_list() + maybe
+
+    def accept_task(self, task_id):
+        self._j.store.update_task(task_id, status="open")
+        return self.tasks()
+
+    def not_task(self, task_id):
+        """Take it off the list and remember it, so things like it stop turning up."""
+        task = self._j.store.task(task_id)
+        if task:
+            self._j.store.update_task(task_id, status="not_task")
+            settings.update({"agent_not_tasks": (list(settings.get("agent_not_tasks") or []) + [task["title"]])[-20:]})
+        return self.tasks()
+
+    def task_source(self, task_id):
+        """The message a task came from."""
+        task = self._j.store.task(task_id)
+        item = task and self._j.store.item_for(task["source_ref"])
+        if not item:
+            return {"ok": False, "error": "I don't have the original message for this one."}
+        chat, message, note = item["chat"] or "", item["body"] or "", ""
+        if not message and item["source"] == "whatsapp":      # added before messages were kept: the id holds its start
+            parts = item["ext_id"].split("|", 2)
+            chat, message, note = parts[0], parts[-1], "This task is older, so only the start of the message was saved."
+        elif not message:
+            note = "This task is older, so the message itself wasn't saved."
+        return {"ok": True, "app": item["source"], "chat": chat or item["title"], "from": item["sender"], "message": message, "note": note,
+                "when": time.strftime("%d %b, %H:%M", time.localtime(item["ts"])),
+                "can_open": item["source"] in ("whatsapp", "gmail") or str(item["url"]).startswith("https://")}
+
+    def open_source(self, task_id):
+        task = self._j.store.task(task_id)
+        item = task and self._j.store.item_for(task["source_ref"])
+        if not item:
+            return "I don't have the original message for this one."
+        if item["source"] == "whatsapp":
+            from .tools import whatsapp
+            return whatsapp.show_chat(item["chat"] or item["ext_id"].split("|")[0])
+        url = f"https://mail.google.com/mail/u/0/#all/{item['ext_id']}" if item["source"] == "gmail" else str(item["url"])
+        if not url.startswith("https://"):
+            return "There's nothing to open for this one."
+        import webbrowser
+        webbrowser.open(url)
+        return "Opened."
 
     def add_task(self, title, due_text=""):
         from .agent import dates
@@ -612,7 +679,7 @@ class Api:
         last = store.recent_messages(1, channel)
         if not (last and last[0]["text"] == text and time.time() - last[0]["ts"] < 60):   # the same thing twice in a row
             store.add_message("assistant", text, None, channel)
-            self._j.emit("message", {"role": "assistant", "text": text, "sources": [], "channel": channel})
+            self._j.emit("message", {"role": "assistant", "text": text, "sources": [], "channel": channel, "note": True})
         return True
 
     def builder_preview(self, approval_id):
@@ -740,6 +807,19 @@ class Api:
         j.ready["wake"] = True
         j.store.log("settings", f"Wake word set to {speech.wake_phrase()}")
         return {"ok": True, "phrase": speech.wake_phrase()}
+
+    def kokoro_status(self):
+        """Is the offline voice downloaded?"""
+        return {"ready": speech.kokoro_ready()}
+
+    def kokoro_download(self):
+        """Download the offline voice (one time, about 115 MB). Runs in the caller's thread; the dashboard shows a message meanwhile."""
+        try:
+            ok = speech.kokoro_download()
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:200]}
+        self._j.store.log("settings", "Downloaded the offline voice")
+        return {"ok": bool(ok)}
 
     def set_ptt_key(self, key):
         """Change the hold-to-talk key. key: KeyboardEvent.code names joined by '+', e.g. 'ControlRight' or 'ControlLeft+Space'."""

@@ -133,7 +133,7 @@
       <p class="muted" id="ag-summary"></p>
       <p class="muted err" id="ag-problems"></p>
       <label class="check"><input type="checkbox" data-set="agent_enabled"> Check my school sources in the background</label>
-      <label class="check"><input type="checkbox" data-set="agent_personal_todos"> Also add to-dos from my personal messages (Gmail, WhatsApp, Discord...) to Tasks</label>
+      <label class="check"><input type="checkbox" data-set="agent_personal_todos"> Also add to-dos from my personal messages (Gmail, WhatsApp, Discord...) to Tasks. WhatsApp groups count only if they are on the school list below</label>
       <label class="check"><input type="checkbox" data-set="agent_whatsapp"> Read WhatsApp on this PC (each chat's latest message, without opening chats)</label>
       <p class="muted">WhatsApp is only read in the background when its window is open, or when you've been away from the keyboard for a minute, so it never pops up while you're working. Newsletters and no-reply emails are skipped.</p>
       <label>Check every (minutes) <input type="number" min="15" max="240" data-set="agent_interval_min"></label>
@@ -251,7 +251,14 @@
 
       <h3>Voice</h3>
       <label>Voice engine
-        <select data-set="tts_provider"><option value="edge">Microsoft neural (free, online)</option><option value="elevenlabs">ElevenLabs (API key)</option><option value="fish">Fish Audio (API key, free tier)</option><option value="windows">Windows offline voice</option></select></label>
+        <select data-set="tts_provider"><option value="kokoro">Offline neural voice (free, no internet)</option><option value="edge">Microsoft neural (free, online)</option><option value="elevenlabs">ElevenLabs (API key)</option><option value="fish">Fish Audio (API key, free tier)</option><option value="windows">Windows offline voice (basic)</option></select></label>
+      <div class="group" data-show="tts_provider=kokoro">
+        <label>Offline voice
+          <select data-set="kokoro_voice"><option value="bm_george">George (British male, deep and calm)</option><option value="bm_lewis">Lewis (British male, smooth)</option><option value="bm_daniel">Daniel (British male, clear)</option><option value="bm_fable">Fable (British male, storyteller)</option><option value="am_michael">Michael (American male)</option><option value="bf_emma">Emma (British female)</option></select></label>
+        <label>Speed <input type="range" min="0.7" max="1.3" step="0.05" data-set="kokoro_speed"></label>
+        <div class="row"><span id="kokoro-status" class="muted"></span><button class="small" id="kokoro-download">Download the offline voice</button></div>
+        <p class="muted">Runs entirely on this PC, with no internet and no account. One-time download of about 115 MB. Press "Test voice" to hear the one you picked.</p>
+      </div>
       <div class="group" data-show="tts_provider=edge">
         <label>Voice <select data-set="edge_voice" id="edge-voices"></select></label>
         <label>Speed <select data-set="edge_rate"><option>-15%</option><option>-10%</option><option>-5%</option><option>+0%</option><option>+10%</option></select></label>
@@ -378,6 +385,7 @@
       <div class="card">
         <div class="row"><b>Phone app (Call Jarvis)</b><span id="app-status" class="muted">checking…</span></div>
         <p class="muted">Talk to Jarvis from your Android phone, from anywhere. Install the Jarvis app on it (see the README), plug it into this laptop with a cable, choose <b>File transfer</b>, open the app until it says Ready, then press Pair phone.</p>
+        <label class="check"><input type="checkbox" data-set="phone_screen"> Let my paired phone see this screen live (you get a notice here whenever it does)</label>
         <label class="check"><input type="checkbox" data-set="user_out"> I'm out: call my phone when something comes up (reminders, important messages, finished tasks)</label>
         <p class="muted">Leave it off while you're at the laptop. Say "I'm going out" and Jarvis offers to switch it on; say "I'm back" to switch it off.</p>
         <div class="row"><span class="muted" id="app-out"></span><span><button class="small" id="app-ring">Test ring</button> <button class="small ghost" id="app-unpair">Unpair</button> <button class="small" id="app-pair">Pair phone</button></span></div>
@@ -391,7 +399,7 @@
       </div>
 
       <h3>Desktop</h3>
-      <label>Browser path (Opera GX) <input data-set="browser_path"></label>
+      <label>Browser path (leave empty for Google Chrome) <input data-set="browser_path"></label>
       <label class="check"><input type="checkbox" id="overlay-toggle"> Floating orb: a small always-on-top Jarvis (click to talk, double-click to open this window, drag to move)</label>
       <label class="check"><input type="checkbox" data-set="game_mode_auto"> Game mode turns on by itself when a game is in front, and stops listening until you close it</label>
       <label class="check"><input type="checkbox" data-set="ui_low_power"> Low-power look: the flat 2D core instead of the 3D one (lighter on older laptops; reopen the dashboard to apply)</label>

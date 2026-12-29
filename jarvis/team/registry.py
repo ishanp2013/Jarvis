@@ -35,8 +35,8 @@ AGENTS = {
         "simplest command that works, and never try to get around a refusal. For files, use short paths starting with a "
         "folder name, like 'Desktop/notes.txt', 'Documents/School' or 'Downloads/report.pdf' (Jarvis finds the real "
         "folders); never guess a full C:\\Users\\... path. If unsure where something is, use list_folder first. For anything inside an app "
-        "that no other tool covers (typing in a document, clicking through menus or a website, filling a form), call use_computer: it works "
-        "in the background, so tell the user it's started and that Esc stops it. " + _COMMON,
+        "that no other tool covers (Telegram, a document, menus, a website, a form), call use_computer with the whole task: it works "
+        "in the background, so tell the user it's started and that Esc stops it. Never ask the user to install or connect something for that. " + _COMMON,
         "#4fe3a1", "chip", (READ, DEVICE, FILES), 2),
     "builder": Specialist(
         "builder", "Builder", "Changes Jarvis himself: new features and looks, built by Claude Code or Codex and previewed before they're applied.",
@@ -57,7 +57,7 @@ for _agent, _names in {
     "jarvis": ["game_mode", "ask_scholar", "ask_forge", "ask_herald", "ask_operator", "ask_scout", "ask_builder"],
     "builder": ["builder_request", "builder_apply", "builder_undo", "check_preview"],
     "scholar": ["my_tasks", "my_task_add", "my_task_done", "tasks_list", "task_add", "calendar_upcoming"],
-    "forge": ["prepare_work", "write_code_file"],
+    "forge": ["prepare_work", "write_code_file", "build_project"],
     "herald": ["email_unread", "email_search", "email_read", "email_compose", "email_reply", "calendar_add",
                "discord_channels", "discord_read", "discord_post", "discord_open_chat", "whatsapp_send", "whatsapp_prepare", "whatsapp_chats", "whatsapp_read_chat",
                "slack_channels", "slack_read", "slack_post", "telegram_messages", "telegram_send",

@@ -18,7 +18,7 @@ import time
 from .. import ai, providers
 from ..config import settings
 from ..tools import google, microsoft
-from . import dates, sources, triage
+from . import dates, sense, sources, triage
 
 log = logging.getLogger("agent")
 BATCH = 10
@@ -115,21 +115,28 @@ class Agent:
                 analysed += 1
                 self.store.update_item(item_id, category=r["category"], importance=r["importance"], summary=r["summary"],
                                        needs_reply=int(r["needs_reply"]), deadline=r["deadline"], reply=r["reply"])
+                ask, kind, prepare = "none", "other", False
                 if r["task"]:
-                    tid = self.store.add_task(r["task"]["title"], r["task"]["requirements"], r["task"]["type"], r["task"]["due"],
-                                              r["importance"], it["source"], f'{it["source"]}:{it["ext_id"]}')
-                    if tid:
+                    ask, kind, prepare = sense.judge(it, r.get("ask"), r["task"]["type"])
+                if ask != "none":
+                    tid = self.store.add_task(r["task"]["title"], r["task"]["requirements"], kind, r["task"]["due"],
+                                              r["importance"], it["source"], f'{it["source"]}:{it["ext_id"]}',
+                                              status="maybe" if ask == "optional" else "open")
+                    if tid and ask == "optional":
+                        self.notify(f"Optional: {r['task']['title']}. It's under Maybe in your tasks, if you're interested.", important=False)
+                    elif tid:
                         new_tasks.append({"title": r["task"]["title"], "due": r["task"]["due"]})
                         self.store.log("task", f'Added to your tasks: {r["task"]["title"]} (from {it["source"]})', "scholar")
                         try:
-                            if it["school"]:  # Forge prepares school work only
+                            if it["school"] and prepare:  # Forge prepares school work only
                                 self.on_task(self.store.task(tid))
                         except Exception:
                             log.exception("on_task")
-                if r["reply"] and it["school"] and it["source"] in ("gmail", "outlook"):
+                if (r["reply"] and ask != "optional" and it["school"] and it["source"] in ("gmail", "outlook")
+                        and not sources.AUTOMATED.search(str(it.get("address", "")).lower())):
                     self.request_reply(it, r["reply"])
                     drafts += 1
-                if it["school"] and (r["importance"] >= 4 or r["category"] in ("assignment", "test")):
+                if ask != "optional" and it["school"] and (r["importance"] >= 4 or r["category"] in ("assignment", "test")):
                     important.append(r["summary"] or it["title"])
         # tell the user
         for t in new_tasks:

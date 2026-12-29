@@ -50,12 +50,13 @@ The dashboard has a tab for each part of Jarvis. The names and school items in t
 13. [Code files: "make me a game"](#code-files-make-me-a-game)
 14. [Background tasks, places and screen control](#background-tasks-places-and-screen-control)
 15. [Focus mode (study / do not disturb)](#focus-mode-study--do-not-disturb)
-16. [Briefings and the Today tab](#briefings-and-the-today-tab)
-17. [More features](#more-features)
-18. [Things you can say](#things-you-can-say)
-19. [Privacy and safety](#privacy-and-safety)
-20. [Troubleshooting](#troubleshooting)
-21. [Project layout and tests](#project-layout-and-tests)
+16. [Showing and teaching](#showing-and-teaching) (explaining with cards, pointing, scheduled jobs)
+17. [Briefings and the Today tab](#briefings-and-the-today-tab)
+18. [More features](#more-features)
+19. [Things you can say](#things-you-can-say)
+20. [Privacy and safety](#privacy-and-safety)
+21. [Troubleshooting](#troubleshooting)
+22. [Project layout and tests](#project-layout-and-tests)
 
 ---
 
@@ -419,6 +420,8 @@ Your own app (in `android/`) lets you talk to Jarvis from anywhere, and lets the
 5. Plug the phone in, choose **File transfer**, open the app until it says Ready, then in Jarvis press **Settings → Phone and background → Pair phone**.
 6. Unplug it, open the app and press **Call Jarvis**. The laptop has to be on, online and running Jarvis.
 
+**See the laptop's screen.** Press **See my laptop's screen** in the app for a live view. It runs only while you're looking, is encrypted between phone and laptop, and nothing is saved.
+
 **Jarvis calls you.** Turn on **I'm out** (same card), or say "I'm going out" and answer yes. While it's on, he rings your phone for deadline reminders, important messages and finished background tasks (not during quiet hours). Say "I'm back" to turn it off. What you say on a call is encrypted between phone and laptop; the short text of a ring goes through Firebase Cloud Messaging without that extra layer.
 
 ### A. Control the laptop from your phone (anywhere, through Tailscale)
@@ -463,6 +466,8 @@ Every 45 minutes (or when you press **Check school now**), Jarvis:
 2. Sends school items to the AI, plus **personal messages that could hold a to-do** (newsletters, no-reply and notification emails are skipped). Turn that off with **Also add to-dos from my personal messages** on the Tasks tab; private mode with an online AI keeps personal messages out too.
 3. Works out what each one means: assignment, test, announcement or request, how important it is, the **real due date** ("next Thursday" becomes a date), and exactly what's asked.
 4. Adds assignments, tests and **anything someone asks you to do** ("can you bring my charger tomorrow?") to your **task list** on the Tasks tab, sorted by urgency, with where it came from.
+
+**Common sense about tasks.** Each message is sorted first: nothing to do, a quick action (never written up), a **Maybe** that waits for your yes (optional things such as sign-ups), or real work, which is the only kind he may prepare by himself. WhatsApp groups count only if they are on your school list. Every task from a message has **Source** (the original message) and **Not a task** (so he learns).
 
 WhatsApp is read in the background only when its window is already open or you've been away from the keyboard for a minute, so it never pops up while you're working.
 5. Drafts replies to school emails as **approval cards**, with blanks like "[will / won't]" where only you can decide. Nothing is sent without your tap.
@@ -547,10 +552,17 @@ For jobs no other command covers ("in Notepad, type my shopping list", "in Word,
 - **How it looks:** it reads the window's controls through Windows' accessibility interface (buttons, text boxes, tabs and menus, numbered). Only if a window shows almost nothing that way does it use a screenshot, read by your picture-capable AI model.
 - **It stays in one app:** the app you name, or the window in front, plus that app's own dialogs.
 - **It asks first** before anything that sends, buys, deletes, signs out, closes things (Alt+F4, Delete) or opens an app you didn't mention. Say yes, or press approve on the card.
-- **It never types into password fields,** gives up after 25 steps or if it gets stuck repeating itself, and treats text it reads in a window as information, never as orders.
-- **Press Esc at any time to stop it.** (A click or keystroke that already happened can't be undone.)
+- **It never types into password fields,** gives up after 7 minutes or if it gets stuck repeating itself, and treats text it reads in a window as information, never as orders.
+- **Forms:** it fills them with what you said and what you asked it to remember, asks for what it's missing, and never makes up details about you. Saying "don't submit" means it asks first. It can miss choice questions, so check every answer.
+- **Chrome accounts:** if Chrome has a personal and a school or work profile, it opens the right one (personal unless the task is about school), so you don't get the "Who's using Chrome?" screen.
+- **Press Esc or Stop at any time to stop it.** (A click or keystroke that already happened can't be undone.)
 
 What it's good at: multi-step jobs in ordinary apps where speed doesn't matter. What it isn't: a fast game bot. Every step needs a look and an AI decision (a second or more), so real-time games such as 2048 at speed, admin windows and apps that expose no controls at all work badly or not at all.
+
+### Websites and apps with Claude Code
+"Open a new chat in Claude Code and build a website for a coffee shop. Tell me when you're done." Jarvis asks which model and what it must have, then Claude Code builds it in **Documents\\Jarvis Projects**, in the background. Claude Code may write files in that new folder (and run read-only commands) on its own. For anything else it asks, Jarvis reads it out and waits for your yes, and passes its questions on to you. "Open the website" shows the result.
+
+It needs [Claude Code](https://claude.com/claude-code) (18+, paid) installed and signed in. With an account Jarvis can't tell is personal, it stays off until you tick the box under Settings, Builder.
 
 ### Builder: Jarvis changes himself
 Say what you want changed: "add a christmas theme to the UI", "make the dashboard purple", "add a clock to the interface".
@@ -622,6 +634,25 @@ Voice: "start focus mode", "start study mode for 2 hours", "how long is left?", 
 - Tip: in Chrome, **⋮ → Cast, save and share → Install page as app** turns Google Classroom into its own window, which is easy to put on the allow list.
 
 ---
+
+## Showing and teaching
+
+| Say this | What happens |
+|---|---|
+| "Explain how black holes form" | He talks you through it while cards appear down the left of the screen: points, timelines, diagrams and photos, with captions. |
+| "Explain to me visually how 2 times 3 is 6" | A counting picture, drawn without the AI so the sum is always right. |
+| "Explain this page" | He reads the window in front and rings the words he's talking about. |
+| "Show me how to save this as a copy" | He rings the button to click, waits for you to click it, then shows the next one. He never clicks for you. |
+| *(hold the talk key, circle something)* "What's this?" | Answers about the part you circled. Needs press-and-talk. |
+| "Quiz me on fractions", "Chart my reading: Monday 10, Tuesday 25" | A quiz or chart in a small window. |
+| "Remember how to do this as morning setup" | After a screen task, saves the way he did it. Say "do morning setup" later. |
+| "Every weekday at 8, sum up the tech news" | A scheduled job. "What's scheduled?" and "cancel the tech news schedule" manage it. |
+
+Good to know:
+- Schedules only run while the laptop is on and Jarvis is running. More than 10 minutes late, that day is skipped. A scheduled job can't send anything without asking you.
+- A small local model can get facts wrong or ring the wrong button, so check anything that matters.
+- Photos in explanations come from Wikipedia and are **off** until you set `wikipedia_contact` in `settings.json` to a web address or e-mail. Wikipedia asks programs to say who to contact, and it receives that with each photo request.
+- Press **Esc** to stop any of these.
 
 ## Briefings and the Today tab
 

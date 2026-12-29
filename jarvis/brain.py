@@ -11,6 +11,7 @@ import datetime as dt
 import json
 import logging
 import re
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -18,9 +19,9 @@ import uuid
 
 import httpx
 
-from . import ai, background, computer, personality, phonelink, presence, preview, providers, team
+from . import ai, background, computer, extras, eyes, personality, phonelink, presence, preview, providers, team
 from .config import get_secret, settings
-from .tools import (builder, codefiles, discord, files, games, github, google, home, layout, microsoft, notion, outlook_classic, routines,
+from .tools import (builder, claudecode, codefiles, discord, files, games, github, google, home, layout, microsoft, notion, outlook_classic, routines,
                     phone, places, screen, slack, smalltalk, spotify, system, telegram, uia, vacuum, weather, web, whatsapp, youtube)
 from .tools import windows as win
 
@@ -113,7 +114,8 @@ def t_press_risky(name, app):
     return uia.press(name, app)
 
 
-@tool("open_website", "Open a URL in the user's browser (Opera GX)", {"url": ("string", "full URL or domain")}, ["url"])
+@tool("open_website", "Open a URL in a new tab in the user's browser (Google Chrome, their personal account unless it is a school page)",
+      {"url": ("string", "full URL or domain")}, ["url"])
 def t_open_url(url):
     return win.open_url(url)
 
@@ -317,8 +319,9 @@ def t_launch_game(name):
     return games.launch(name) or f"No installed game matches {name}."
 
 
-@tool("use_computer", "Do a task inside any app on the computer by looking at the window and clicking and typing step by step "
-      "(e.g. 'in Notepad, type my shopping list', 'in Chrome, open the school portal', 'in Word, make the heading bold'). It runs in the "
+@tool("use_computer", "Do a whole task inside any app on this laptop by looking at the window, clicking and typing, however many steps it takes "
+      "(e.g. 'in Telegram, find the science group and download the last file', 'in Notepad, type my shopping list', 'in Chrome, open the "
+      "school portal'). Works in every app, connected to Jarvis or not. Pass the whole task in one call. It runs in the "
       "background and reports when done; the user can press Esc to stop it. Use it when no simpler tool (open_app, press_button, "
       "play_youtube...) does the job.",
       {"task": ("string", "what to do, in plain words, with every detail the user gave"),
@@ -512,6 +515,12 @@ def t_prepare(kind, topic, requirements=""):
        "content": ("string", "the complete file content")}, ["project", "filename", "content"])
 def t_write_code_file(project, filename, content):
     return codefiles.write(project, filename, content)
+
+
+@tool("build_project", "Build a website or app for the user with Claude Code. Jarvis first asks them the model and what it must have, "
+      "then it runs in the background", {"request": ("string", "what to build, in the user's words, with all details")}, ["request"])
+def t_build_project(request):
+    return {"status": "asking", "note": "Ask the user exactly this: " + _BRAIN[0].sites.start(request)}
 
 
 _BUILDER = [None]  # the self-editing Builder, set by the main Brain
@@ -723,6 +732,7 @@ Things the user asked you to remember:
 class Brain:
     def __init__(self, store, emit, speak, listener_ref, worker=False):
         self.store, self.emit, self.speak = store, emit, speak
+        self.is_speaking = lambda: False        # the app says when its voice is still going
         self.announce_lock = threading.Lock()
         # Background tasks (several at once). A worker Brain, made for one background task, has none of its own.
         self.expect_voice = lambda: None      # the app sets this so the mic opens after a question Jarvis asks on his own
@@ -731,7 +741,10 @@ class Brain:
             _BRAIN[0] = self
             self.builder = _BUILDER[0] = builder.Builder(store, self._builder_say, self._builder_card,
                                                          lambda: self.quit_app and self.quit_app(True))
-        self.jobs = None if worker else background.Jobs(self._job_research, self._job_screen, self._job_done)
+        self.sites = claudecode.Sites(self)
+        self.extras = extras.Extras(self)
+        self.last_asked = 0
+        self.jobs = None if worker else background.Jobs(self._job_research, self._job_screen, self._job_done, self.sites.build)
         self.listener_ref = listener_ref  # lambda returning the Listener (mic control)
         self.pending = {}
         self.wants_reply = False  # set by _post: did the last answer ask the user something?
@@ -867,29 +880,88 @@ class Brain:
             return False, "Private mode keeps your screen away from online AI, so I can't do that now."
         app = job.get("app") or ""
         hwnd, label = computer.target_window(app or None)
-        if hwnd is None and app:                    # named in the request, so no need to ask before opening it
-            win.open_app(app)
-            for _ in range(24):
-                time.sleep(0.5)
+        chrome = app.lower() in ("chrome", "google chrome", "browser")
+        # asked for a school job while Chrome may be in the other account: bring up the school one, unless the page is already open
+        if chrome and hwnd is not None and win.account_for(job["request"]) == "school" and not re.search(r"\bopen\b.*\b(?:form|page|tab)\b|"
+                r"\b(?:form|page|tab)\b.*\bopen\b", job["request"], re.I):
+            subprocess.Popen(win.browser_command(about=job["request"]))
+            time.sleep(2)
+            hwnd, label = computer.target_window(app)
+        for warm in (ai.warm_up, eyes.warm_up):     # while the app opens
+            threading.Thread(target=warm, daemon=True).start()
+        if hwnd is None and app and not computer.locked():      # named in the request, so no need to ask before opening it
+            note = win.open_app(f"{win.account_for(job['request'])} chrome" if chrome else app)
+            if note.startswith("I couldn't find"):
+                return False, note
+            for _ in range(100):
+                time.sleep(0.15)
+                if should_stop():
+                    return False, "Stopped."
                 hwnd, label = computer.target_window(app)
                 if hwnd is not None:
                     break
         if hwnd is None:
             return False, label
         self.emit("activity", {"text": f"Working in {label[:40]}", "agent": "operator"})
-        return computer.run(
-            f"{job['request']} (in {app})" if app else job["request"], computer.WinBackend(hwnd),
-            complete=lambda system, prompt: ai.complete(system, prompt, kind="chat", max_tokens=500),
+        eyes.real_pixels()
+        window = computer.WinBackend(hwnd)
+        window.focus()
+        window.settle(2.5)
+        ask = lambda system, prompt, png=None: ai.complete(system, prompt, kind="chat", max_tokens=600, image=png, schema=computer.SCHEMA)
+        about = [m["text"] for m in self.store.memories()[-40:]]
+        if settings.get("user_name"):
+            about.insert(0, f"My name is {settings['user_name']}.")
+        missing, trace = set(), []
+        result = computer.run(
+            job["request"], window, complete=ask, see=ask, about="\n".join(about), missing=missing,
+            how=job.get("how") or "", trace=trace,
+            check_done=lambda system, prompt: ai.complete(system, prompt, kind="chat", max_tokens=600, schema=computer.CHECK_SCHEMA),
+            may_send=bool(job.get("may_send")),
             confirm=self._computer_confirm, progress=lambda t: self.emit("activity", {"text": t, "agent": "operator"}),
             vision=lambda q: self._vision(q, address=False), should_stop=should_stop)
+        if result[0]:          # so that "remember how to do this" has something to remember
+            self.extras.last_screen = {"task": job["request"], "app": app, "steps": [s[:200] for s in trace if "Refused" not in s][-30:]}
+        if result[0] and missing:          # asked for: your next answer is remembered and the form is finished
+            self.asked = {"boxes": ", ".join(sorted(missing)), "task": job["request"], "app": app, "at": time.time()}
+        return result
+
+    def _build_quick(self, text, channel):
+        """"Open Claude Code and build it" / "open the website": no AI needed to decide what that means."""
+        if channel not in ("jarvis", "builder", "forge", "operator"):
+            return None
+        if claudecode.wants_show(text):
+            return self.sites.show()
+        if not claudecode.wants_build(text):
+            return None
+        context = ""
+        if re.search(r"\b(?:it|that|this|them|one)\b", text, re.I):
+            before = self.store.recent_messages(7, "jarvis")[:-1]
+            context = "\n".join(f"{'Me' if m['role'] == 'user' else 'Jarvis'}: {m['text'][:600]}" for m in before)
+        self._qowner = "builder"
+        return self.sites.start(text, context)
+
+    def _told_me(self, text):
+        """Your answer to what a form needed: remembered for next time, and the form is filled in with it."""
+        asked, self.asked = getattr(self, "asked", None), None
+        if not asked or time.time() - asked["at"] > 600 or not computer.is_answer(text):
+            return None
+        self.store.remember(f"About me ({asked['boxes']}): {text.strip()}")
+        self.request = asked["task"]          # the permission to send stays what the first request said
+        self._qowner = "operator"
+        out = self._start_computer(asked["task"], asked["app"])
+        return out.get("error") or "Got it, I'll remember that. Filling it in now."
 
     def _computer_confirm(self, sentence, timeout=180):
         """Ask the user (a card, or a spoken yes) before a risky step of a screen task. True only if they say yes."""
         token = uuid.uuid4().hex[:8]
         pid = self._request_approval("computer_confirm", {"what": sentence, "token": token})
         self.announce(f"{sentence}. Is that okay? Say yes, or press approve.", agent="operator")
+        self.emit("call_me", {"text": f"{sentence}. Is that okay?"})      # rings the phone only if you're out
         end = time.time() + timeout
         while time.time() < end:
+            if self.jobs and any(j["_stop"].is_set() for j in self.jobs.active("screen") + self.jobs.active("build")):      # Stop was pressed while asking
+                self.pending.pop(pid, None)
+                return False
             if token in CONFIRMED:
                 CONFIRMED.discard(token)
                 return True
@@ -915,7 +987,9 @@ class Brain:
     def _job_done(self, job):
         self.emit("jobs", {"jobs": self.jobs.status()})
         text = (job["result"] or "").strip()
-        agent = "scout" if job["kind"] == "research" else "operator"
+        if job["kind"] == "explain" and job["state"] == "done":     # he has already said it all
+            return
+        agent = {"research": "scout", "build": "builder"}.get(job["kind"], "operator")
         if job["state"] == "stopped":
             msg = f"Stopped: {job['title']}."
         elif job["state"] == "failed":
@@ -926,12 +1000,33 @@ class Brain:
         self.announce(msg, job.get("sources") or (), agent=agent)
         self.emit("call_me", {"text": msg})     # rings the phone only if you're out
 
-    def _start_computer(self, task, app=""):
+    def _is_app(self, name):
+        if win.find_windows(name) if len(name) > 3 else False:
+            return True
+        return name in win.ALIASES or any(name == a["name"].lower() or a["name"].lower().startswith(name + " ") for a in win.start_apps())
+
+    def _screen_quick(self, text):
+        """"Open Telegram, find Sam and send him the file": straight to screen control, without an AI request to decide who does it."""
+        if not self.jobs or self._private_cloud() or not self._llm_available():
+            return None
+        app = computer.wants_screen(text, self._is_app)
+        if not app:
+            return None
+        self._qowner = "operator"
+        out = self._start_computer(text, app)
+        return out.get("error") or "On it. I'll tell you when it's done."
+
+    def _start_computer(self, task, app="", how=""):
         if not self.jobs:
             return {"error": "Screen tasks start from the main assistant."}
         if self._private_cloud():
             return {"error": "Private mode keeps your screen away from online AI. Tell the user they can turn private mode off."}
-        job = self.jobs.submit("screen", task[:40], task, app)
+        if computer.locked():
+            return {"error": "Your laptop is locked, so I can't see or click anything. Unlock it and ask me again."}
+        # a send the user asked for in their own words needs no second yes (Settings can turn that off)
+        may_send = (not settings.get("confirm_sends", False) and bool(SEND_ASK.search(self.request or ""))
+                    and not computer.forbids_sending(self.request) and self.source != "schedule")
+        job = self.jobs.submit("screen", task[:40], task, app, may_send=may_send, how=how)
         self.emit("jobs", {"jobs": self.jobs.status()})
         return {"status": "started", "note": "Working on it in the background. It reports when done; pressing Esc stops it."}
 
@@ -975,6 +1070,8 @@ class Brain:
         if not text:
             self._say("Yes?")
             return
+        if source != "schedule":
+            self.last_asked = time.time()
         self.cancel_gen += 1
         gen = self.cancel_gen
         self.source = source
@@ -995,9 +1092,19 @@ class Brain:
                         self.emit("state", {"state": "idle"})
                         return
                     self.request = text
-            reply, sources = self._presence(text), []
+            reply, sources = self.sites.reply(text), []
+            if reply is None:
+                reply = self.extras.reply(text) if source != "schedule" or not extras.parse_schedule(text) else None
+            if reply is None:
+                reply = self._told_me(text)
+            if reply is None:
+                reply = self._build_quick(text, channel)
+            if reply is None:
+                reply = self._presence(text)
             if reply is None:
                 reply = self._quick(text)
+            if reply is None and channel in ("jarvis", "operator"):
+                reply = self._screen_quick(text)
             if reply is None:
                 stream = self._start_stream(gen)
                 reply, sources = self._llm(text, direct=channel if channel != "jarvis" else None)
@@ -1716,12 +1823,15 @@ class Brain:
         text = PERSONA.format(name=settings["assistant_name"], now=now, user=user, memories=mems)
         if tone:
             text = text.replace("a calm, capable personal desktop assistant with a dry British wit", "a capable personal desktop assistant") + tone
+        text += ("\n\nUse common sense: do the smallest thing that does what was meant. Never make a document, report or plan unless "
+                 "they asked for one or the work is to produce one. If something is their own choice, ask them instead of deciding.")
         if a:  # the leader
             text += ("\n\nYou lead a team. Answer greetings, general knowledge and opinions yourself. For anything that needs "
                      "doing or looking up, pass it to the right specialist with an ask_ tool: Scholar (school, tasks, deadlines), "
                      "Forge (making files), Herald (messages and email), Operator (laptop and phone), Scout (research and "
-                     "facts). Operator can also look at the user's screen (a screenshot) when they ask about it, so never say you "
-                     "can't see the screen; pass it to Operator. Their answer reaches the user directly. When you pass something on, call the ask_ tool at once "
+                     "facts). Operator can also look at the user's screen, and can click and type in any app "
+                     "or web page for them, including filling in a form. Never say you can't see or control the screen, a browser "
+                     "or a website, and don't ask them to do it by hand: pass the whole request to Operator. Their answer reaches the user directly. When you pass something on, call the ask_ tool at once "
                      "and say nothing before it: never announce who you are asking or passing it to ('I'll ask Scout...', 'Passing that to "
                      "Forge...', 'Let me get Herald on it'), the user only wants the answer.")
         return text
@@ -1746,7 +1856,8 @@ class Brain:
         if name == "close_app":
             return not settings.get("confirm_close", False)
         if name in SEND_TOOLS:
-            return not settings.get("confirm_sends", False) and bool(SEND_ASK.search(self.request or ""))
+            return (not settings.get("confirm_sends", False) and bool(SEND_ASK.search(self.request or ""))
+                    and not computer.forbids_sending(self.request) and self.source != "schedule")
         return False
 
     def _run_tool(self, name, args, sources):
@@ -1771,6 +1882,8 @@ class Brain:
                 return {"error": str(e)}
         if name == "game_mode":
             return self.set_game_mode(bool(args.get("on", True))) if self.set_game_mode else {"error": "not available"}
+        if name in ("phone_open", "phone_find") and not re.search(r"\b(?:phone|mobile|android|cell)\b", self.request or "", re.I):
+            return {"error": "The user didn't mention their phone: they mean this laptop. For something inside an app here, call use_computer."}
         if name == "use_computer":
             self.store.log("tool", f"use_computer {json.dumps(args)[:200]}", owner)
             return self._start_computer(str(args.get("task") or self.request), str(args.get("app") or ""))

@@ -361,5 +361,129 @@ class ComputerLoopTests(unittest.TestCase):
         self.assertFalse(computer.key_is_risky("ctrl+s"))
 
 
+class ScreenPlanTests(unittest.TestCase):
+    """Several steps from one look, and the rules that keep that honest."""
+
+    def go(self, *replies, window=None, task="type hi and save", **kw):
+        w = window or FakeWindow()
+        ok, msg = computer.run(task, w, scripted(*replies), settle=0, **kw)
+        return w, ok, msg
+
+    def test_several_steps_from_one_look(self):
+        w, ok, _ = self.go({"why": "x", "steps": [{"action": "type", "on": "Text editor", "id": 1, "text": "hi", "enter": True},
+                                                  {"action": "click", "on": "Save", "id": 2}]},
+                           {"steps": [{"action": "done", "summary": "ok"}]})
+        self.assertTrue(ok)
+        self.assertEqual(w.log, [("type", "hi", 1), ("key", "enter"), ("click", 2)])
+
+    def test_the_name_wins_over_a_wrong_number(self):
+        w, *_ = self.go({"steps": [{"action": "click", "on": "Save", "id": 1}]}, {"action": "done"})
+        self.assertEqual(w.log, [("click", 2)])
+
+    def test_a_risky_button_still_asks_when_only_named(self):
+        asked = []
+        w, ok, _ = self.go({"steps": [{"action": "click", "on": "Send", "id": 1}]}, confirm=lambda s: asked.append(s) or False)
+        self.assertEqual((ok, w.log, len(asked)), (False, [], 1))
+
+    def test_sending_needs_no_second_yes_only_when_the_user_asked_to_send(self):
+        asked = []
+        no = lambda s: asked.append(s) or False
+        w, ok, _ = self.go({"action": "click", "id": 3}, {"action": "done"}, confirm=no, may_send=True)
+        self.assertEqual((ok, w.log, asked), (True, [("click", 3)], []))
+        class Shop(FakeWindow):
+            def snapshot(self):
+                return "Shop", [{"id": i, "kind": "button", "name": n, "value": "", "protected": False}
+                                for i, n in enumerate(("Delete chat", "Buy now", "Install", "Sign out"), 1)], []
+        for n in range(1, 5):
+            w, ok, _ = self.go({"action": "click", "id": n}, window=Shop(), confirm=no, may_send=True)
+            self.assertEqual((ok, w.log, len(asked)), (False, [], n))
+
+    def test_done_at_the_end_of_a_batch_is_not_believed_yet(self):
+        w, ok, msg = self.go({"steps": [{"action": "click", "id": 2}, {"action": "done", "summary": "too early"}]},
+                             {"action": "done", "summary": "really"})
+        self.assertEqual(msg, "really")
+
+    def test_a_false_done_is_caught(self):
+        checks = iter([{"parts": [{"part": 1, "proof": "typed hi", "finished": True}, {"part": 2, "proof": "none", "finished": False}]},
+                       {"parts": [{"part": 1, "proof": "typed hi", "finished": True}, {"part": 2, "proof": "Saved", "finished": True}]}])
+        w, ok, msg = self.go({"action": "type", "text": "hi", "id": 1}, {"action": "done", "summary": "all done"}, {"action": "click", "id": 2},
+                             {"action": "done", "summary": "now it is"}, check_done=lambda s, p: json.dumps(next(checks)))
+        self.assertEqual((ok, msg, w.saved), (True, "all done", True))
+        never = lambda s, p: json.dumps({"parts": [{"part": 1, "proof": "hi", "finished": "(2)" in p}, {"part": 2, "proof": "none", "finished": False}][:1 + ("(2)" in p)]})
+        w, ok, msg = self.go({"action": "type", "text": "hi", "id": 1}, *[{"action": "done", "summary": "yes"}] * 3, check_done=never)
+        self.assertFalse(ok)
+        self.assertIn("save", msg)
+
+    def test_an_unknown_name_is_never_clicked(self):
+        w, ok, _ = self.go({"steps": [{"action": "click", "on": "Pay everyone", "id": 99}]}, {"action": "done"})
+        self.assertEqual(w.log, [])
+
+    def test_a_window_that_closes_ends_the_task(self):
+        class Gone(FakeWindow):
+            def click(self, n):
+                raise computer.Closed()
+        _, ok, msg = self.go({"action": "click", "id": 1}, window=Gone())
+        self.assertEqual((ok, msg), (False, "The window closed, so I stopped."))
+
+    def test_typing_after_clicking_a_chat_goes_to_its_message_box(self):
+        class Chat(FakeWindow):
+            def snapshot(self):
+                return "Chat", [{"id": 1, "kind": "text", "name": "Science Class", "value": "", "protected": False},
+                                {"id": 2, "kind": "text", "name": "Search", "value": "", "protected": False},
+                                {"id": 3, "kind": "text", "name": "Write a message...", "value": "", "protected": False}], []
+        w, *_ = self.go({"steps": [{"action": "click", "on": "Science Class", "id": 1}, {"action": "type_here", "text": "hi", "enter": True}]},
+                        {"action": "done"}, window=Chat())
+        self.assertEqual(w.log, [("click", 1), ("type", "hi", 3), ("key", "enter")])
+        w, *_ = self.go({"steps": [{"action": "click", "on": "Search", "id": 2}, {"action": "type_here", "text": "hi"}]}, {"action": "done"}, window=Chat())
+        self.assertEqual(w.log, [("click", 2), ("type", "hi", None)])
+
+    def test_parts_of_a_task(self):
+        self.assertEqual(computer.parts('find the bot, send it "cats, and send dogs", and start the download'),
+                         ["find the bot", 'send it "cats, and send dogs"', "start the download"])
+        self.assertEqual(computer.parts("make it bold"), ["make it bold"])
+
+
+class ScreenRoutingTests(unittest.TestCase):
+    """"open <app>, do this, then that" goes straight to screen control."""
+    APPS = {"telegram", "notepad", "chrome", "google chrome", "discord", "spotify", "youtube", "word", "vs code"}
+
+    def test_which_requests_go_to_the_screen(self):
+        is_app = self.APPS.__contains__
+        for text, app in {
+            'open telegram, find the science bot, send it "volcano", find the file in english, forward it to Sam and start the download': "telegram",
+            "Hey, can you open Telegram and find the science group and download the last file?": "telegram",
+            "open notepad and type my shopping list": "notepad",
+            "go to google chrome, search for otters and click the first result": "google chrome",
+            "in vs code, scroll down and select everything": "vs code",
+        }.items():
+            self.assertEqual(computer.wants_screen(text, is_app), app, text)
+        for text in ("open telegram", "open spotify and play some jazz", "open youtube and search for cats and play the first",
+                     "open whatsapp on my phone, find mum and send hi", "open the window and find my keys", "find a file and send it to sam",
+                     "open notepad and also research otters and write a summary", "what is telegram", "start a timer and play music",
+                     "open telegram and tell me what it is"):
+            self.assertEqual(computer.wants_screen(text, is_app), "", text)
+
+    def test_the_brain_starts_it_without_asking_the_ai(self):
+        b, *_ = make_brain()
+        with mock.patch.object(b, "_is_app", side_effect=self.APPS.__contains__), mock.patch.object(b, "_llm_available", return_value=True), \
+                mock.patch.object(b, "_private_cloud", return_value=False), mock.patch.object(b, "_llm", side_effect=AssertionError("asked the AI")), \
+                mock.patch.object(b, "_start_computer", return_value={"status": "started"}) as go:
+            for source in ("text", "phone"):
+                b.handle("open telegram, find the science group and download the last file", source)
+        self.assertEqual([c.args[1] for c in go.call_args_list], ["telegram", "telegram"])
+
+    def test_phone_tools_are_refused_when_the_phone_was_not_mentioned(self):
+        b, *_ = make_brain()
+        b.request = "open telegram and find the science group"
+        self.assertIn("use_computer", str(b._run_tool("phone_open", {"what": "Telegram"}, [])))
+
+
+class EyesTests(unittest.TestCase):
+    def test_words_become_lines_and_far_apart_words_become_columns(self):
+        from jarvis import eyes
+        self.assertEqual(eyes.parse("10,5,40,12,Space\t55,5,40,12,Files\t400,5,60,12,Download\t\x1e0,40,9,12,a,b\t\x1e\r\n"),
+                         [("Space Files", 10, 5, 95, 17), ("Download", 400, 5, 460, 17), ("a,b", 0, 40, 9, 52)])
+
+
 if __name__ == "__main__":
     unittest.main()

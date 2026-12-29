@@ -2,6 +2,7 @@
 import difflib
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.parse
@@ -19,7 +20,7 @@ CREATE_NO_WINDOW = 0x08000000
 
 # Friendly names people say -> executable stems, for finding running windows.
 ALIASES = {
-    "opera gx": "opera", "opera": "opera", "browser": "opera", "chrome": "chrome", "edge": "msedge",
+    "opera gx": "opera", "opera": "opera", "browser": "chrome", "google chrome": "chrome", "chrome": "chrome", "edge": "msedge",
     "discord": "discord", "spotify": "spotify", "outlook": "olk", "outlook classic": "outlook",
     "whatsapp": "whatsapp", "file explorer": "explorer", "explorer": "explorer", "vs code": "code",
     "visual studio code": "code", "notepad": "notepad", "calculator": "calculatorapp",
@@ -60,20 +61,61 @@ def _best(name, choices, cutoff=0.6):
     return lowered[m[0]] if m else None
 
 
+def chrome_path():
+    roots = (os.environ.get(v) for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"))
+    return next((str(p) for r in roots if r and (p := Path(r) / "Google/Chrome/Application/chrome.exe").exists()), "")
+
+
 def browser_path():
     p = settings["browser_path"]
-    return p if p and Path(p).exists() else ""
+    return p if p and Path(p).exists() else chrome_path()
 
 
-def open_url(url):
-    if not url.startswith(("http://", "https://")):
-        url = "https://" + url
+def chrome_profiles():
+    """{"personal": folder, "school": folder}: which Chrome profile is which. A school or work account has a domain of its own."""
+    found = {}
+    try:
+        state = Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/User Data/Local State"
+        cache = json.loads(state.read_text(encoding="utf-8"))["profile"]["info_cache"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return found
+    for folder, info in sorted(cache.items(), key=lambda kv: (kv[0] != "Default", kv[0])):
+        kind = "school" if info.get("hosted_domain") not in (None, "", "NO_HOSTED_DOMAIN") else "personal"
+        found.setdefault(kind, folder)
+    return found
+
+
+_SCHOOL = re.compile(r"\b(?:school|classroom|homework|assignments?|coursework)\b", re.I)
+_PERSONAL = re.compile(r"\b(?:personal|my own) (?:account|profile|chrome|gmail|e-?mail|drive|youtube)\b", re.I)
+
+
+def account_for(text):
+    """"school" or "personal": which of your Chrome accounts a task belongs to. Personal unless it's clearly for school."""
+    return "school" if _SCHOOL.search(text or "") and not _PERSONAL.search(text or "") else "personal"
+
+
+def browser_command(url=None, about=""):
+    """The command that opens the browser; in Chrome, straight into the right account, so "Who's using Chrome?" never shows."""
     b = browser_path()
-    if b:
-        subprocess.Popen([b, url], creationflags=CREATE_NO_WINDOW)
+    if not b:
+        return []
+    cmd = [b]
+    if Path(b).name.lower() == "chrome.exe":
+        profiles = chrome_profiles()
+        if folder := profiles.get(account_for(f"{about} {url or ''}")) or profiles.get("personal"):
+            cmd.append(f"--profile-directory={folder}")
+    return cmd + ([url] if url else [])
+
+
+def open_url(url, about=""):
+    if not url.startswith(("http://", "https://", "file:")):
+        url = "https://" + url
+    cmd = browser_command(url, about)
+    if cmd:
+        subprocess.Popen(cmd, creationflags=CREATE_NO_WINDOW)
     else:
         os.startfile(url)
-    return f"Opened {url}" + ("" if b else " in the default browser (Opera GX not found)")
+    return f"Opened {url}" + ("" if cmd else " in the default browser (Chrome not found)")
 
 
 def youtube(query=None):
@@ -84,9 +126,10 @@ def youtube(query=None):
 
 def open_app(name):
     n = name.lower().strip()
-    if n in ("opera gx", "opera", "browser", "my browser") and browser_path():
-        subprocess.Popen([browser_path()], creationflags=CREATE_NO_WINDOW)
-        return "Opening Opera GX."
+    browsing = n in ("browser", "my browser") or re.fullmatch(r"(?:(?:my |the )?(?:school |personal )?)?(?:google )?chrome", n)
+    if browsing and browser_path():
+        subprocess.Popen(browser_command(about=n), creationflags=CREATE_NO_WINDOW)
+        return "Opening your browser."
     apps = start_apps()
     match = _best(n, [a["name"] for a in apps])
     if not match:

@@ -6,22 +6,16 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.speech.tts.TextToSpeech;
 import android.view.Gravity;
-import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.util.Locale;
 
 /** The incoming-call screen. */
 public class CallActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable missed = this::finish;
-    private TextToSpeech voice;
-    private TextView status;
-    private Button answer, decline;
     private boolean answered;
 
     @Override
@@ -37,10 +31,9 @@ public class CallActivity extends Activity {
         page.setBackgroundColor(Color.rgb(9, 6, 3));
         page.setPadding(60, 60, 60, 60);
         page.addView(label("J.A.R.V.I.S", 36, Color.rgb(255, 184, 79)));
-        status = label("is calling you", 18, Color.WHITE);
-        page.addView(status);
-        answer = button("Answer", Color.rgb(47, 160, 90));
-        decline = button("Decline", Color.rgb(200, 60, 60));
+        page.addView(label("is calling you", 18, Color.WHITE));
+        Button answer = button("Answer", Color.rgb(47, 160, 90));
+        Button decline = button("Decline", Color.rgb(200, 60, 60));
         answer.setOnClickListener(v -> answer(getIntent()));
         decline.setOnClickListener(v -> finish());
         page.addView(answer);
@@ -72,16 +65,10 @@ public class CallActivity extends Activity {
         answered = true;
         handler.removeCallbacks(missed);
         Calls.stop(this);
-        String text = intent.getStringExtra("text");
-        status.setText(text);
-        answer.setVisibility(View.GONE);
-        decline.setText("End call");
-        voice = new TextToSpeech(this, result -> {
-            if (result == TextToSpeech.SUCCESS && voice != null) {
-                voice.setLanguage(Locale.UK);
-                voice.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hello");
-            }
-        });
+        // from here it's the same as a call you made: he says why he called, then listens
+        startActivity(new Intent(this, TalkActivity.class).putExtra("opening", intent.getStringExtra("text"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        finish();
     }
 
     private TextView label(String text, int size, int colour) {
@@ -110,8 +97,6 @@ public class CallActivity extends Activity {
     protected void onDestroy() {
         handler.removeCallbacks(missed);
         Calls.stop(this);
-        if (voice != null) voice.shutdown();
-        voice = null;
         super.onDestroy();
     }
 }

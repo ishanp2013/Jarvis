@@ -74,17 +74,18 @@ def split(text, complete):
 class Jobs:
     """run_research(job) -> (text, sources); run_screen(job, should_stop) -> (ok, text); announce(job) is told when one finishes."""
 
-    def __init__(self, run_research, run_screen, announce, max_parallel=MAX_PARALLEL):
-        self.run_research, self.run_screen, self.announce = run_research, run_screen, announce
+    def __init__(self, run_research, run_screen, announce, run_build=None, max_parallel=MAX_PARALLEL):
+        self.run_research, self.run_screen, self.announce, self.run_build = run_research, run_screen, announce, run_build
         self._sem = threading.BoundedSemaphore(max_parallel)
         self._screen = threading.Lock()
         self._jobs = []
         self._lock = threading.Lock()
 
     # ---- starting
-    def submit(self, kind, title, request, app=""):
+    def submit(self, kind, title, request, app="", **extra):
+        """extra may hold run(job, should_stop) -> (ok, text), for a kind of job that brings its own runner."""
         job = {"id": uuid.uuid4().hex[:6], "kind": kind, "title": title or request[:40], "request": request, "app": app, "state": "queued",
-               "result": "", "sources": [], "started": time.time(), "ended": None, "_stop": threading.Event(), "_thread": None}
+               "result": "", "sources": [], "started": time.time(), "ended": None, "_stop": threading.Event(), "_thread": None, **extra}
         with self._lock:
             self._jobs.append(job)
             del self._jobs[:-KEEP * 2]
@@ -101,8 +102,9 @@ class Jobs:
                     job["state"], job["result"] = "stopped", "Stopped before it started."
                 else:
                     job["state"] = "running"
-                    if job["kind"] == "screen":
-                        ok, text = self.run_screen(job, job["_stop"].is_set)
+                    runner = job.get("run") or {"screen": self.run_screen, "build": self.run_build}.get(job["kind"])
+                    if runner:
+                        ok, text = runner(job, job["_stop"].is_set)
                         job["state"] = "done" if ok else ("stopped" if job["_stop"].is_set() or text == "Stopped." else "failed")
                         job["result"] = text
                     else:

@@ -488,7 +488,7 @@ class BackupTests(unittest.TestCase):
         self.assertTrue(ai.is_down("openrouter"))
 
     def test_background_requests_use_backups(self):
-        def one(system, prompt, kind, max_tokens, agent):
+        def one(system, prompt, kind, max_tokens, agent, image=None, schema=None):
             if self.providers.name() == "openrouter":
                 raise RuntimeError("OpenRouter's limit has been reached (429): per-day")
             return "summary by " + self.providers.name()

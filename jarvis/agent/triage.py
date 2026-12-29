@@ -6,10 +6,11 @@ becomes an assignment task of type presentation, due on the right date, with its
 import datetime as dt
 
 from .. import ai
-from . import dates
+from ..config import settings
+from . import dates, sense
 
 CATEGORIES = {"assignment", "test", "announcement", "request", "event", "info", "noise"}
-TASK_TYPES = {"presentation", "document", "notes", "spreadsheet", "revision", "reading", "worksheet", "other"}
+TASK_TYPES = {"presentation", "document", "notes", "spreadsheet", "revision", "reading", "worksheet", "action", "other"}
 
 SYSTEM = """You help a school student keep on top of school and their own to-dos. You read new items (Google Classroom
 posts, emails, WhatsApp and other chat messages) and decide what each one means for the student. Items marked
@@ -21,12 +22,23 @@ Return ONLY a JSON array with one object per item, in this shape:
  "importance": 1-5 (5 = act today, 4 = this week, 3 = useful, 2 = minor, 1 = ignore),
  "summary": "at most 25 words, plain English",
  "deadline": "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" or null,
+ "ask": "work" | "quick" | "optional" | "none",
  "task": null or {"title": "short to-do, e.g. Science presentation: renewable energy",
-                  "type": "presentation" | "document" | "notes" | "spreadsheet" | "revision" | "reading" | "worksheet" | "other",
+                  "type": "presentation" | "document" | "notes" | "spreadsheet" | "revision" | "reading" | "worksheet" | "action" | "other",
                   "requirements": "exactly what is asked: topic, length, slide or word count, format, what to include",
                   "due": "YYYY-MM-DD" or null},
  "needs_reply": true/false (true only if the sender expects an answer from the student),
  "reply": null or "a short, polite reply the student could send, in their voice"}
+
+First use common sense about what the message needs FROM THIS STUDENT, and set "ask":
+- "work": they have to produce or study something (homework, presentation, essay, worksheet, a test to revise for).
+- "quick": a small action that is over in minutes (fill in or sign a form, pay, bring, reply). The task type is "action";
+  never turn it into writing, research or a document.
+- "optional": it only matters if they are interested or choose it ("those who wish to...", clubs, competitions,
+  subject changes, volunteering). Give the task, but it is their choice.
+- "none": news, information, rules, reminders about nothing to do, or meant for someone else (another class, parents,
+  one named student who isn't them). "task" is null.
+Would a sensible friend put this on the student's to-do list? If not, "none".
 
 Rules:
 - Work out real dates from relative ones ("by Thursday", "next week", "tomorrow") using today's date.
@@ -43,7 +55,10 @@ Rules:
 
 
 def _prompt(items, today):
-    lines = [f"Today is {today.strftime('%A %d %B %Y')}.", "", "Items:"]
+    lines = [f"Today is {today.strftime('%A %d %B %Y')}."]
+    if refused := settings.get("agent_not_tasks"):
+        lines.append("The student said these were NOT tasks for them; don't make tasks of that kind: " + "; ".join(refused[-15:]))
+    lines += ["", "Items:"]
     for n, it in enumerate(items, 1):
         due = f' due="{it["due"]}"' if it.get("due") else ""
         lines.append(f'[{n}] source={it["source"]} school={"yes" if it.get("school", True) else "no"} from="{it.get("sender", "")}" title="{it.get("title", "")}"{due} '
@@ -68,7 +83,7 @@ def _clean(raw, n_items):
             task = {"title": str(task["title"])[:150], "type": task.get("type") if task.get("type") in TASK_TYPES else "other",
                     "requirements": str(task.get("requirements") or "")[:1500],
                     "due": dates.parse(str(task.get("due") or "")) or deadline}
-        out[r["i"]] = {"category": cat, "importance": imp, "summary": str(r.get("summary") or "")[:300],
+        out[r["i"]] = {"ask": r.get("ask") if r.get("ask") in sense.ASKS else "", "category": cat, "importance": imp, "summary": str(r.get("summary") or "")[:300],
                        "deadline": deadline, "task": task, "needs_reply": bool(r.get("needs_reply")),
                        "reply": str(r["reply"])[:2000] if r.get("needs_reply") and r.get("reply") else None}
     return out

@@ -51,11 +51,19 @@ AUTOMATED = re.compile(r"(?:^|[._+-])(?:no-?reply|do-?not-?reply|notifications?|
 
 def worth_reading(item):
     """A personal item that could hold a to-do for you: not your own message, not an automated email."""
-    if item.get("from_me"):
+    if item.get("from_me") or in_group(item):      # a group counts only when it's on your school list
         return False
     if item["source"] in ("gmail", "outlook") and AUTOMATED.search(str(item.get("address", "")).lower()):
         return False
     return bool((item.get("text") or item.get("title") or "").strip())
+
+
+def in_group(item):
+    if item["source"] == "whatsapp":
+        return bool(item.get("is_group"))
+    if item["source"] == "phone":                  # a phone notification from a group is titled "Group: sender"
+        return ": " in str(item.get("group", ""))
+    return False
 
 
 def _gmail():
@@ -158,7 +166,8 @@ def _whatsapp():
         if c.get("from_me") or c.get("reaction") or not (c.get("text") or "").strip():
             continue
         out.append({"source": "whatsapp", "ext_id": f"{c['chat']}|{c.get('time', '')}|{c['text'][:80]}",
-                    "sender": c.get("sender") or c["chat"], "group": c["chat"], "title": f"WhatsApp: {c['chat']}",
+                    "sender": c.get("sender") or c["chat"], "group": c["chat"],
+                    "is_group": bool(c.get("sender")), "title": f"WhatsApp: {c['chat']}",
                     "text": c["text"], "when": c.get("time", ""), "url": "", "unread": c.get("unread", 0)})
     return out
 

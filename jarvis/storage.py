@@ -72,6 +72,9 @@ class Store:
         cols = {r[1] for r in self._db.execute("PRAGMA table_info(activity)")}
         if "agent" not in cols:  # older databases: add the team column; old entries just have none
             self._db.execute("ALTER TABLE activity ADD COLUMN agent TEXT")
+        if "body" not in {r[1] for r in self._db.execute("PRAGMA table_info(items)")}:  # the message itself, to show as a task's source
+            self._db.execute("ALTER TABLE items ADD COLUMN body TEXT")
+            self._db.execute("ALTER TABLE items ADD COLUMN chat TEXT")
         mcols = {r[1] for r in self._db.execute("PRAGMA table_info(messages)")}
         if "agent" not in mcols:  # who answered, and which chat channel (jarvis, or a direct chat with one agent)
             self._db.execute("ALTER TABLE messages ADD COLUMN agent TEXT")
@@ -83,10 +86,18 @@ class Store:
         return bool(self._query("SELECT 1 FROM items WHERE source=? AND ext_id=?", (source, str(ext_id))))
 
     def add_item(self, it):
-        cur = self._exec("INSERT OR IGNORE INTO items(source, ext_id, ts, sender, title, school, url) VALUES(?,?,?,?,?,?,?)",
+        cur = self._exec("INSERT OR IGNORE INTO items(source, ext_id, ts, sender, title, school, url, body, chat) VALUES(?,?,?,?,?,?,?,?,?)",
                          (it["source"], str(it["ext_id"]), time.time(), redact(it.get("sender", ""))[:200],
-                          redact(it.get("title", ""))[:300], int(bool(it.get("school"))), it.get("url", "")))
+                          redact(it.get("title", ""))[:300], int(bool(it.get("school"))), it.get("url", ""),
+                          redact(str(it.get("text") or ""))[:2000], redact(str(it.get("group") or ""))[:200]))
         return cur.lastrowid
+
+    def item_for(self, source_ref):
+        """The message a task came from ("source:ext_id"), or None."""
+        source, _, ext_id = str(source_ref or "").partition(":")
+        rows = self._query("SELECT source, ext_id, ts, sender, title, url, body, chat FROM items WHERE source=? AND ext_id=?",
+                           (source, ext_id))
+        return dict(zip(("source", "ext_id", "ts", "sender", "title", "url", "body", "chat"), rows[0])) if rows else None
 
     def update_item(self, item_id, **f):
         cols = [k for k in f if k in ("category", "importance", "summary", "needs_reply", "deadline", "reply")]
@@ -141,7 +152,7 @@ class Store:
     _TASK_COLS = ("id", "title", "details", "kind", "due", "importance", "status", "source", "source_ref", "created",
                   "updated", "result_path", "reminded")
 
-    def add_task(self, title, details="", kind="other", due=None, importance=3, source="you", source_ref=""):
+    def add_task(self, title, details="", kind="other", due=None, importance=3, source="you", source_ref="", status="open"):
         if source_ref and self._query("SELECT 1 FROM tasks WHERE source_ref=?", (source_ref,)):
             return None  # already on the list
         if source != "you" and self._query("SELECT 1 FROM tasks WHERE status='open' AND lower(title)=lower(?) AND IFNULL(due,'')=?",
@@ -150,7 +161,7 @@ class Store:
         now = time.time()
         cur = self._exec("INSERT INTO tasks(title, details, kind, due, importance, status, source, source_ref, created, updated) "
                          "VALUES(?,?,?,?,?,?,?,?,?,?)", (redact(title)[:200], redact(details or "")[:2000], kind, due,
-                                                         int(importance), "open", source, source_ref, now, now))
+                                                         int(importance), status, source, source_ref, now, now))
         return cur.lastrowid
 
     def tasks(self, status=("open",)):

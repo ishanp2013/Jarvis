@@ -228,7 +228,61 @@ def synth_windows(text):
     return _trim(np.frombuffer(d.samples, dtype=np.int16), 24000), 24000
 
 
-PROVIDERS = {"elevenlabs": synth_elevenlabs, "fish": synth_fish, "edge": synth_edge, "windows": synth_windows}
+# ---- offline neural voice (Kokoro): runs on this PC, no internet, no account. Natural British voices, close to the Edge neural ones.
+KOKORO_VOICES = {   # voice id: label
+    "bm_george": "George (British male, deep and calm)",
+    "bm_lewis": "Lewis (British male, smooth)",
+    "bm_daniel": "Daniel (British male, clear)",
+    "bm_fable": "Fable (British male, storyteller)",
+    "am_michael": "Michael (American male)",
+    "bf_emma": "Emma (British female)",
+}
+_KOKORO_BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+KOKORO_FILES = {"kokoro-v1.0.int8.onnx": _KOKORO_BASE + "kokoro-v1.0.int8.onnx", "voices-v1.0.bin": _KOKORO_BASE + "voices-v1.0.bin"}   # about 115 MB together
+_kokoro = []
+
+
+def kokoro_dir():
+    from .config import HOME
+    d = HOME / "voices"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def kokoro_ready():
+    return all((kokoro_dir() / name).exists() and (kokoro_dir() / name).stat().st_size > 1_000_000 for name in KOKORO_FILES)
+
+
+def kokoro_download():
+    """Download the offline voice model (about 115 MB, one time) into the Jarvis data folder."""
+    for name, url in KOKORO_FILES.items():
+        dest = kokoro_dir() / name
+        if dest.exists() and dest.stat().st_size > 1_000_000:
+            continue
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        with httpx.stream("GET", url, follow_redirects=True, timeout=120) as r:
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_bytes(1 << 20):
+                    f.write(chunk)
+        tmp.replace(dest)
+    return kokoro_ready()
+
+
+def synth_kokoro(text):
+    if not kokoro_ready():
+        raise RuntimeError("The offline voice isn't downloaded yet (Settings -> Voice -> Download offline voice)")
+    if not _kokoro:
+        from kokoro_onnx import Kokoro
+        _kokoro.append(Kokoro(str(kokoro_dir() / "kokoro-v1.0.int8.onnx"), str(kokoro_dir() / "voices-v1.0.bin")))
+    voice = settings.get("kokoro_voice") or "bm_george"
+    samples, rate = _kokoro[0].create(text, voice=voice, speed=float(settings.get("kokoro_speed") or 1.0),
+                                      lang="en-gb" if voice.startswith("b") else "en-us")
+    audio = (np.clip(samples, -1, 1) * 32767).astype(np.int16)
+    return _trim(audio, rate), rate
+
+
+PROVIDERS = {"elevenlabs": synth_elevenlabs, "fish": synth_fish, "edge": synth_edge, "windows": synth_windows, "kokoro": synth_kokoro}
 
 
 def elevenlabs_voices():
@@ -333,7 +387,8 @@ class Speaker:
             t.join()
 
     def _synth(self, sentence):
-        order = [settings["tts_provider"]] + [p for p in ("edge", "windows") if p != settings["tts_provider"]]
+        # the chosen voice first; if it fails, the offline neural voice is tried before Edge's online one
+        order = [settings["tts_provider"]] + [p for p in ("kokoro", "edge", "windows") if p != settings["tts_provider"]]
         for name in order:
             try:
                 return PROVIDERS[name](sentence)

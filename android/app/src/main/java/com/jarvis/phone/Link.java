@@ -77,10 +77,15 @@ final class Link {
     }
 
     JSONObject unseal(String text) throws Exception {
+        return new JSONObject(new String(open(text, "down"), StandardCharsets.UTF_8));
+    }
+
+    /** Unscrambles something from the laptop. `what` must be what the laptop sealed it as. */
+    byte[] open(String text, String what) throws Exception {
         byte[] all = Base64.decode(text, Base64.DEFAULT);
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, all, 0, 12));
-        c.updateAAD("down".getBytes(StandardCharsets.UTF_8));
-        return new JSONObject(new String(c.doFinal(all, 12, all.length - 12), StandardCharsets.UTF_8));
+        c.updateAAD(what.getBytes(StandardCharsets.UTF_8));
+        return c.doFinal(all, 12, all.length - 12);
     }
 }

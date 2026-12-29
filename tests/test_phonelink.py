@@ -146,6 +146,62 @@ class PhoneLinkTests(unittest.TestCase):
         self.link.answer("yes")
         self.j.brain.handle.assert_called_once()
 
+    def test_a_long_screen_task_can_ask_and_report_back_to_the_call(self):
+        self.j.brain.source = "phone"
+        self.link.last = time.time() - 300                                              # five minutes ago: too long for an ordinary reply
+        self.link.on_event("approval", {"id": "a", "tool": "email_reply"})
+        self.link.on_event("approval", {"id": "b", "tool": "computer_confirm"})
+        self.assertEqual(self.link.cards, {"b"})                                        # only the task's own question
+        with mock.patch.object(self.link, "say") as say:
+            self.link.on_event("message", {"role": "assistant", "text": "unrelated"})
+            time.sleep(0.05)
+            say.assert_not_called()
+            self.link.on_event("jobs", {"jobs": [{"seconds": 280}]})
+            self.link.on_event("message", {"role": "assistant", "text": "Done."})
+            time.sleep(0.1)
+            say.assert_called_once_with("reply", "Done.")
+
+    def test_a_notice_on_the_laptop_is_not_spoken_into_the_call(self):
+        self.link.replies = []
+        self.link.on_event("message", {"role": "assistant", "text": "Your phone is watching this screen.", "note": True})
+        self.assertEqual(self.link.replies, [])
+        self.link.replies, self.link.last = None, time.time()
+        with mock.patch.object(self.link, "say") as say:
+            self.link.on_event("message", {"role": "assistant", "text": "x", "note": True})
+            time.sleep(0.05)
+            say.assert_not_called()
+
+    def test_an_answer_is_sent_again_when_the_internet_drops_but_never_twice(self):
+        link = phonelink.PhoneLink(self.j, {"db": "https://example.invalid", "key": "AA" * 21 + "A="})
+        with mock.patch.object(link, "call", side_effect=[OSError(), OSError(), None]) as call, mock.patch.object(phonelink.time, "sleep"):
+            link.send({"type": "reply", "text": "hello"})
+        self.assertEqual(call.call_count, 3)
+        self.assertEqual(len({c.args[1] for c in call.call_args_list}), 1)
+
+    def test_answering_a_call_from_jarvis_he_knows_what_it_was_about(self):
+        store = self.j.brain.store
+        store.recent_messages.return_value = [{"role": "user", "text": "hi"}]
+        sealed = {"m": phonelink.seal(KEY, {"text": "when is it due", "about": "Your maths homework is due.", "ts": time.time() * 1000}, "up")}
+        self.assertTrue(self.link.accept("1", sealed))
+        self.link.answer(self.link.inbox.get())
+        store.add_message.assert_called_once_with("assistant", "Your maths homework is due.")
+        self.j.brain.handle.assert_called_once_with("when is it due", "phone")
+        self.link.answer("thanks")                                                      # only once per call
+        store.add_message.assert_called_once()
+
+    def test_a_finished_task_already_in_the_chat_is_not_added_twice(self):
+        self.j.brain.store.recent_messages.return_value = [{"role": "assistant", "text": "Your download is finished."}]
+        self.link.remember("Your download is finished. Also, homework is due.")
+        self.j.brain.store.add_message.assert_not_called()
+
+    def test_yes_on_a_call_he_made_answers_only_the_question_he_rang_about(self):
+        self.j.brain.store.recent_messages.return_value = []
+        self.j.brain.pending = {"a": {"id": "a", "tool": "computer_confirm", "title": "x", "args": {"what": "Jarvis wants to press 'Delete'"}},
+                                "b": {"id": "b", "tool": "email_reply", "title": "Send reply", "args": {}},
+                                "c": {"id": "c", "tool": "computer_confirm", "title": "y", "args": {"what": "Jarvis wants to press 'Buy'"}}}
+        self.link.remember("Jarvis wants to press 'Delete'. Is that okay?")
+        self.assertEqual(self.link.cards, {"a"})
+
 
 if __name__ == "__main__":
     unittest.main()

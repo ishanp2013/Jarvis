@@ -20,6 +20,8 @@
         <activity android:name=".CallActivity" android:exported="false" android:launchMode="singleInstance"
             android:excludeFromRecents="true" android:showWhenLocked="true" android:turnScreenOn="true" />
         <activity android:name=".TalkActivity" android:exported="false" />
+        <activity android:name=".ScreenActivity" android:exported="false" android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
         <service android:name=".CallService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
         </service>

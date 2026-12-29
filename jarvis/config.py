@@ -52,7 +52,9 @@ DEFAULTS = {
     "follow_up_seconds": 6,          # how long to listen after a reply without the wake word
     "silence_end_ms": 900,
     # voice output
-    "tts_provider": "edge",          # edge | elevenlabs | fish | windows
+    "tts_provider": "edge",          # edge | elevenlabs | fish | windows | kokoro (offline)
+    "kokoro_voice": "bm_george",     # the offline voice: a key of speech.KOKORO_VOICES
+    "kokoro_speed": 1.0,             # offline voice speed (0.7 slower to 1.3 faster)
     "edge_voice": "en-GB-RyanNeural",
     "edge_rate": "-5%",
     "edge_pitch": "-8Hz",
@@ -91,6 +93,7 @@ DEFAULTS = {
     "agent_enabled": True,
     "agent_interval_min": 45,        # how often it checks Classroom, Gmail and phone notifications
     "agent_school_senders": "",      # one per line: teacher emails, @school-domain, WhatsApp group names
+    "agent_not_tasks": [],           # titles you marked "Not a task"
     "agent_personal_todos": True,    # also find to-dos in personal messages (Gmail, WhatsApp, ...), not just school ones
     "agent_whatsapp": True,          # read WhatsApp Desktop's chat list on this PC (latest message of each chat)
     "agent_daily_budget": 25,        # AI requests per day the agent may use
@@ -116,6 +119,7 @@ DEFAULTS = {
     "quiet_hours": "22-7",           # no spoken reminders between these hours
     # background core and remote access
     "port": 8765,                    # local server for the dashboard, the orb and the phone
+    "phone_screen": True,            # the Jarvis app on your phone may show this screen live
     "user_out": False,               # you are out: ring the Jarvis app on your phone when something comes up
     "keep_awake_on_ac": True,        # stop idle sleep while plugged in, so background work and the phone keep working
     "remote_host": "",               # this laptop's Tailscale name, e.g. laptop.tail1234.ts.net (filled in automatically)
@@ -125,7 +129,12 @@ DEFAULTS = {
     "ui_low_power": False,           # flat 2D core instead of the 3D one
     "private_mode": True,            # never send mail/calendar/tasks/Discord content to a cloud AI
     # desktop
-    "browser_path": str(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Opera GX" / "opera.exe"),
+    "browser_path": "",              # empty = Google Chrome
+    "chrome_is_default": False,      # set once an old Opera GX setting has been moved over to Chrome
+    "schedules": [],                 # jobs on a timetable (extras.py)
+    "skills": {},                    # how you showed Jarvis to do things
+    "wikipedia_contact": "",         # a web address or e-mail sent to Wikipedia so explanations can show its photos; empty = no photos
+    "last_build": "",                # the folder of the last website Claude Code built
     # integrations (each must be enabled explicitly)
     "ms_client_id": "",
     "ms_enabled": False,
@@ -172,6 +181,10 @@ class Settings:
                 self._data.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
             except (OSError, ValueError):
                 pass
+        if not self._data.get("chrome_is_default"):      # Jarvis used to start out with Opera GX
+            if str(self._data.get("browser_path", "")).lower().endswith("opera.exe"):
+                self._data["browser_path"] = ""
+            self._data["chrome_is_default"] = True
 
     def get(self, key, default=None):
         return self._data.get(key, DEFAULTS.get(key, default))

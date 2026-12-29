@@ -410,7 +410,7 @@ function bindSettings() {
 
 function applyShow() {
   $$("[data-show]").forEach((el) => { const [k, v] = el.dataset.show.split("="); el.classList.toggle("hidden", S[k] !== v); });
-  $("#st-voice").textContent = S.tts_provider === "edge" ? S.edge_voice : S.tts_provider;
+  $("#st-voice").textContent = S.tts_provider === "edge" ? S.edge_voice : S.tts_provider === "kokoro" ? "offline: " + S.kokoro_voice : S.tts_provider;
 }
 
 // ------------------------------------------------------------ AI backups: any number, each with its own key
@@ -596,11 +596,14 @@ function renderMemories(list) {
 function renderTasks(list) {
   const ul = $("#tasks"); ul.innerHTML = "";
   if (!list.length) { ul.innerHTML = "<li class='muted'>Nothing on your list. New assignments from school appear here by themselves.</li>"; return; }
-  list.forEach((t) => {
+  [...list].sort((a, b) => (a.status === "maybe") - (b.status === "maybe")).forEach((t) => {
+    const maybe = t.status === "maybe", act = (label, fn) => {
+      const b = document.createElement("button"); b.className = "small ghost"; b.textContent = label; b.onclick = fn; return b;
+    };
     const li = document.createElement("li");
     li.className = t.due_text.startsWith("overdue") || t.due_text === "today" ? "urgent" : t.due_text === "tomorrow" ? "soon" : "";
     const main = document.createElement("div");
-    const title = document.createElement("b"); title.textContent = t.title;
+    const title = document.createElement("b"); title.textContent = (maybe ? "Maybe: " : "") + t.title;
     const meta = document.createElement("small");
     meta.textContent = `${t.due ? "due " + t.due_text : "no due date"} · ${t.kind}${t.source !== "you" ? " · from " + t.source : ""}`;
     main.append(title, meta);
@@ -610,6 +613,24 @@ function renderTasks(list) {
     const drop = document.createElement("button"); drop.className = "small ghost"; drop.textContent = "Dismiss";
     drop.onclick = async () => renderTasks(await api.dismiss_task(t.id));
     const btns = document.createElement("span");
+    if (t.source !== "you") {
+      btns.append(act("Source", async () => {
+        const old = main.querySelector(".source"); if (old) { old.remove(); return; }
+        const s = await api.task_source(t.id), box = document.createElement("div");
+        box.className = "source"; box.style.cssText = "margin-top:6px;padding-left:8px;border-left:2px solid currentColor;white-space:pre-wrap;user-select:text";
+        const line = (tag, text) => { if (!text) return; const e = document.createElement(tag); e.textContent = text; e.style.display = "block"; box.append(e); };
+        if (s.ok) {
+          line("small", `${s.app} · ${s.chat}${s.from && s.from !== s.chat ? " · " + s.from : ""} · read ${s.when}`);
+          line("span", s.message); line("small", s.note);
+          if (s.can_open) box.append(act("Open it", async () => toast(await api.open_source(t.id))));
+        } else line("small", s.error);
+        main.append(box);
+      }));
+    }
+    if (maybe) {
+      btns.append(act("Yes, add it", async () => renderTasks(await api.accept_task(t.id))),
+                  act("Not interested", async () => renderTasks(await api.dismiss_task(t.id))));
+    } else {
     if (!t.result_path && ["presentation", "document", "notes", "revision", "spreadsheet", "reading", "other"].includes(t.kind)) {
       const prep = document.createElement("button"); prep.className = "small ghost"; prep.textContent = "Prepare";
       prep.title = "Have Jarvis prepare a draft of this";
@@ -617,6 +638,8 @@ function renderTasks(list) {
       btns.append(prep);
     }
     btns.append(done, drop);
+    if (t.source !== "you") btns.append(act("Not a task", async () => renderTasks(await api.not_task(t.id))));
+    }
     li.append(main, btns); ul.appendChild(li);
   });
 }
@@ -1038,6 +1061,20 @@ function wire() {
       : "Set up Tailscale first so your phone can reach this laptop. You can still test pairing at http://127.0.0.1:8765/m here.";
     clearTimeout(window.pairTimer);
     window.pairTimer = setTimeout(() => $("#pair-box").classList.add("hidden"), 5 * 60 * 1000);
+  };
+  const kokoroRefresh = async () => {
+    const el = $("#kokoro-status"); if (!el) return;
+    const r = await api.kokoro_status();
+    el.textContent = r && r.ready ? "Downloaded. Ready to use offline." : "Not downloaded yet.";
+    $("#kokoro-download").classList.toggle("hidden", !!(r && r.ready));
+  };
+  $('[data-set="tts_provider"]').addEventListener("change", kokoroRefresh);
+  kokoroRefresh();
+  $("#kokoro-download").onclick = async () => {
+    $("#kokoro-status").textContent = "Downloading about 115 MB… (this can take a few minutes)"; $("#kokoro-download").disabled = true;
+    const r = await api.kokoro_download();
+    $("#kokoro-download").disabled = false;
+    if (r.ok) { kokoroRefresh(); api.test_voice(); } else $("#kokoro-status").textContent = "Download failed: " + r.error;
   };
   $("#chip-game").onclick = async () => { toast(await api.game_mode(!window.gameMode)); refreshIntegrations(); };
   $("#overlay-toggle").onchange = async (e) => { e.target.checked = await api.set_overlay(e.target.checked); };

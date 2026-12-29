@@ -399,6 +399,27 @@ def read_chat(name):
     return _session(work)
 
 
+def show_chat(name):
+    """Bring WhatsApp to the front with that chat open (the "open" button on a task's source)."""
+    def work(client, U, root, grid):
+        rows = _rows(client, grid)
+        found = match_chat([c for c, _ in rows], name)
+        if not found:
+            return f"I don't see a chat called {name} among the recent ones."
+        row = next(r for c, r in rows if c is found)
+        if _compose(client, U, root, found["chat"]) is None and _open(client, U, root, row, found["chat"]) is None:
+            return f"I couldn't open the chat {found['chat']}."
+        return f"Opened {found['chat']} in WhatsApp."
+    try:
+        if not wake():
+            return "I couldn't open WhatsApp."
+        said = _session(work)
+        os.startfile("whatsapp:")          # to the front
+        return said
+    except (ReadError, OSError) as e:
+        return str(e)
+
+
 def _say_msg(m, chat):
     who = "You" if m["me"] else chat
     return f"{who}{_when(m['time'])}: \"{_quote(m['text'], 160)}\""

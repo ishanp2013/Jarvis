@@ -20,6 +20,7 @@ from pathlib import Path
 import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from . import screencast
 from .config import settings
 
 log = logging.getLogger("phonelink")
@@ -30,6 +31,8 @@ DATABASE = KEYS / "database.txt"     # your Realtime Database address
 CABLE = Path(__file__).resolve().parent.parent / "android" / "pair.ps1"
 SCOPES = ["https://www.googleapis.com/auth/firebase.database", "https://www.googleapis.com/auth/userinfo.email"]
 YES = re.compile(r"^(?:(?:hey )?jarvis,? )?(yes|yeah|yep|confirm|do it|go ahead|sure|approve)\b", re.I)
+SHOW = re.compile(r"^(?:(?:hey )?jarvis,? )?(?:please )?(?:can you |could you )?(?:show(?: me)?|let me see|can i see|i want to see) (?:my |the |your )?"
+                  r"(?:(?:laptop|computer|pc)(?:'s)? )?(?:screen|display|desktop)(?: live)?(?: please)?[.?!]*$", re.I)
 MAX_AGE = 120                        # seconds: an older message is stale or a replay
 SPOKEN = 600                         # characters of a reply that are read aloud
 GIVE_UP = 90                         # seconds: then stop, so the next thing said isn't stuck behind this one
@@ -249,8 +252,11 @@ class PhoneLink:
         self.cards = set()           # approval cards this call has been told about
         self.lines = {}              # waiting lines already spoken once, so they come at once next time
         self.working = None          # the request being handled right now
+        self.job_time = 0            # seconds the newest background task has taken
         self.last = 0.0              # when the phone last said something
         self.stopped = threading.Event()     # set when the phone is unpaired or paired again
+        self.about = ""              # what Jarvis rang about, when the caller is answering that
+        self.live = screencast.Screencast(self)      # the laptop's screen on the phone, while the app is showing it
         self._creds = None
         self._lock = threading.Lock()
         self.http = httpx.Client(timeout=20)     # one open connection: a new one for each message costs a second
@@ -266,17 +272,22 @@ class PhoneLink:
                 self._creds.refresh(Request())
             return {"Authorization": f"Bearer {self._creds.token}"}
 
-    def call(self, method, path, data=None):
-        r = self.http.request(method, f"{self.db}/{path}.json", headers=self.headers(),
+    def call(self, method, path, data=None, quiet=False):
+        r = self.http.request(method, f"{self.db}/{path}.json" + ("?print=silent" if quiet else ""), headers=self.headers(),
                               content=None if data is None else json.dumps(data))
         r.raise_for_status()
         return r
 
     def send(self, message):
-        try:
-            self.call("POST", "down", {"m": seal(self.key, message, "down")})
-        except Exception as e:
-            log.warning("couldn't reach the phone: %s", type(e).__name__)
+        """An answer for the phone. Tried again for a while when the internet drops: it's the only copy."""
+        sealed, name = {"m": seal(self.key, message, "down")}, f"{int(time.time() * 1000):013d}-{os.urandom(4).hex()}"
+        for wait in (1, 3, 8, 0):
+            try:
+                self.call("PUT", f"down/{name}", sealed, quiet=True)      # the same place every time, so it can't arrive twice
+                return
+            except Exception as e:
+                log.warning("couldn't reach the phone: %s", type(e).__name__)
+                time.sleep(wait)
 
     def fill(self, text, ticket):
         """Say a waiting line, unless the answer is already there by the time the voice is ready."""
@@ -297,34 +308,63 @@ class PhoneLink:
         """One entry under /up: checked, then queued. Anything not sealed with the phone's key is dropped."""
         try:
             data = unseal(self.key, value["m"], "up")
-            text, sent = str(data["text"]).strip(), float(data["ts"]) / 1000
+            text, sent = str(data.get("text", "")).strip(), float(data["ts"]) / 1000
+            view = data.get("view")
         except Exception:
             log.warning("ignored a message that wasn't from the paired phone")
             return False
-        if not text or abs(time.time() - sent) > MAX_AGE or message_id in self.seen:
+        if not (text or view is not None) or abs(time.time() - sent) > MAX_AGE or message_id in self.seen:
             return False
         self.seen[message_id] = time.time()
         for old in [k for k, t in self.seen.items() if time.time() - t > MAX_AGE * 2]:
             del self.seen[old]
+        if view is not None:                     # the app is showing the screen (or has just closed it)
+            self.live.ask(view, data.get("got") or 0)
+            return True
+        if data.get("missed"):
+            log.info("the phone had to fetch %d answers itself", int(data["missed"]))
+        if data.get("about"):                    # the first thing said back on a call that Jarvis made
+            self.about = str(data["about"]).strip()[:500]
         self.inbox.put(text[:2000])
         return True
 
     def on_event(self, kind, data):
         """Everything Jarvis shows on the laptop passes through here; a call gets its answers and approval cards."""
+        if kind == "message" and data.get("note"):       # a notice for the laptop's own chat, not part of the call
+            return
         if kind == "message" and data.get("role") == "assistant":
             if self.replies is not None:
                 self.replies.append(data["text"])
-            elif time.time() - self.last < 180 and self.j.brain.source == "phone":     # something finished a bit later
+            elif time.time() - self.last < 180 + self.job_time and self.j.brain.source == "phone":     # something finished a bit later
                 threading.Thread(target=self.say, args=("reply", data["text"]), daemon=True).start()
-        elif kind == "approval" and self.replies is not None:
-            self.cards.add(data["id"])
+        elif kind == "jobs" and data.get("jobs"):
+            self.job_time = min(600, data["jobs"][0].get("seconds", 0))      # a long task may still report back to this call
+        elif kind == "approval" and (self.replies is not None or data.get("tool") == "computer_confirm"
+                                     and time.time() - self.last < 600 and self.j.brain.source == "phone"):
+            self.cards.add(data["id"])       # a screen task's question is read out on the call, so a "yes" there may answer it
+
+    def remember(self, about):
+        """Put what he called about in the chat, so "what was that?" or "tell them I'll be late" makes sense to him."""
+        brain = self.j.brain
+        if not any(about[:80] in m["text"] or m["role"] == "assistant" and len(m["text"]) > 20 and m["text"] in about
+                   for m in brain.store.recent_messages(8)):
+            brain.store.add_message("assistant", about)
+        for card in brain.pending.values():      # he rang to ask this, so a "yes" on this call may answer it
+            asked = (card.get("args") or {}).get("what") or ""
+            if card.get("tool") == "computer_confirm" and asked and asked[:200] in about:
+                self.cards.add(card["id"])
 
     def answer(self, text):
         self.last = time.time()
+        if self.about:
+            self.remember(self.about)
+            self.about = ""
         waiting = list(self.j.brain.pending.values())
         if waiting and YES.match(text) and waiting[-1]["id"] not in self.cards:
             # a "yes" on the phone must not approve a card the caller never heard about
             return self.say("reply", f"There's a card waiting on your laptop from before: {waiting[-1]['title']}. Please check it there.")
+        if SHOW.match(text):                     # the app opens the live screen inside the call
+            return self.say("screen", with_honorific("Here's your screen"))
         self.replies = []
         ticket = self.working = object()
         timers = [threading.Timer(2.5, self.fill, args=(waiting_line(text), ticket)),
@@ -378,7 +418,7 @@ class PhoneLink:
 
     def _listen_once(self):
         headers = {**self.headers(), "Accept": "text/event-stream"}
-        with httpx.stream("GET", f"{self.db}/up.json", headers=headers, timeout=httpx.Timeout(20, read=75)) as r:
+        with httpx.stream("GET", f"{self.db}/up.json", headers=headers, timeout=httpx.Timeout(20, read=40)) as r:
             r.raise_for_status()
             event = ""
             for line in r.iter_lines():
@@ -400,8 +440,8 @@ class PhoneLink:
             try:
                 self._listen_once()
             except Exception as e:       # offline, asleep and so on
-                log.debug("listening: %s", type(e).__name__)
-                time.sleep(5)
+                log.debug("listening again: %s", type(e).__name__)
+                time.sleep(2)
 
 
 def start(jarvis):
