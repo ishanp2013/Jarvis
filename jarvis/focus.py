@@ -394,7 +394,7 @@ class Focus:
         base = {"active": bool(s), "mode": settings.get("focus_mode", "block"), "strict": bool(settings.get("focus_strict", True)),
                 "has_passkey": bool(settings.get("focus_passkey"))}
         if s:
-            base.update({"mode": s["mode"], "strict": s["strict"], "ends_at": s["ends_at"], "seconds_left": max(0, int(s["ends_at"] - time.time())),
+            base.update({"mode": s["mode"], "strict": s["strict"], "started": s.get("started"), "ends_at": s["ends_at"], "seconds_left": max(0, int(s["ends_at"] - time.time())),
                          "blocked": dict(self.blocked), "approvals_left": max(0, MAX_APPROVALS - self.approvals)})
         return base
 

@@ -18,6 +18,7 @@ export function buildOrb({ mobile }) {
     uTime: { value: 0 }, uVoice: { value: 0 }, uWave: { value: 0 }, uSplit: { value: 0 }, uPulse: { value: 0 }, uShow: { value: 1 },
     uSpin: { value: 0 }, uPx: { value: 900 }, uMouse: { value: V(9, 9, 9) }, uPick: { value: -1 }, uSunK: { value: 0 },
     uCol: { value: TEAM.map(t => new THREE.Color(t.color)) },
+    uTint: { value: new THREE.Color('#ffb547') }, uTintK: { value: 0 },
   };
 
   // ---- core
@@ -26,11 +27,11 @@ export function buildOrb({ mobile }) {
     vertexShader: `uniform float uTime,uVoice,uPulse; varying vec3 vN; varying vec3 vE; varying vec3 vP; ${NOISE}
       void main(){ vP=position; float n=vnoise(position*42.0+uTime*1.3)-.5; vec3 p=position*(1.0+n*(.05+uVoice*.5)+uPulse*.25);
         vec4 mv=modelViewMatrix*vec4(p,1.); vN=normalize(normalMatrix*normal); vE=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }`,
-    fragmentShader: `uniform float uTime,uVoice,uSplit,uShow,uSunK; varying vec3 vN,vE,vP; ${NOISE}
+    fragmentShader: `uniform float uTime,uVoice,uSplit,uShow,uSunK,uTintK; uniform vec3 uTint; varying vec3 vN,vE,vP; ${NOISE}
       void main(){ float f=clamp(dot(vN,vE),0.,1.); vec3 q=vP*34.0; q+=vec3(vnoise(q*1.3+uTime*.5),vnoise(q*1.3-uTime*.4),vnoise(q*1.1+7.))*2.2; float n=vnoise(q+vec3(0.,uTime*.5,0.))*.62+vnoise(q*2.6-uTime*.6)*.38;
         vec3 deep=vec3(1.0,.26,.02), gold=vec3(1.0,.50,.09), hot=vec3(1.0,.80,.46);
         float vein=pow(1.-abs(n-.5)*2.,7.); vec3 c=mix(deep*.22,gold*.75,smoothstep(.3,.72,n)); c+=hot*vein*(1.0+uVoice*.8)*(.35+.65*f); c+=hot*pow(f,9.)*(.4+uVoice*.4); c+=gold*pow(max(0.,1.-f),2.4)*1.6; c=mix(c,vec3(2.1,1.15,.42)*(.55+.45*f),uSunK);
-        gl_FragColor=vec4(c,(1.-uSplit)*uShow); }`,
+        c=mix(c,uTint*uTint*dot(c,vec3(.45,.4,.15))*2.2,uTintK); gl_FragColor=vec4(c,(1.-uSplit)*uShow); }`,
   }));
   group.add(core);
 
@@ -47,13 +48,13 @@ export function buildOrb({ mobile }) {
     const m = new THREE.Mesh(new THREE.RingGeometry(r - w, r + w, 160, 1), new THREE.ShaderMaterial({
       uniforms: { ...U, uKind: { value: kind }, uR: { value: r }, uW: { value: w } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
       vertexShader: 'varying vec2 vP; void main(){ vP=position.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-      fragmentShader: `uniform float uKind,uR,uW,uTime,uSplit,uShow,uVoice,uWave; varying vec2 vP;
+      fragmentShader: `uniform float uKind,uR,uW,uTime,uSplit,uShow,uVoice,uWave,uTintK; uniform vec3 uTint; varying vec2 vP;
         void main(){ float a=atan(vP.y,vP.x)/6.2831853+.5, d=(length(vP)-uR)/uW, m=0.;
           float line=smoothstep(.9,.55,abs(d));
           if(uKind<.5) m=line*step(.12,fract(a*3.))*1.5;
           else if(uKind<1.5){ float k=fract(a*90.); float big=step(fract(a*15.),.1); m=smoothstep(.16,.08,abs(k-.5))*step(abs(d),mix(.45,1.,big))*(.35+big); }
           else m=smoothstep(.35,.0,abs(d))*(.25+1.6*pow(fract(a-uTime*.13),14.));
-          float al=m*(1.-uSplit*.92)*uShow*(1.-uWave*.75); gl_FragColor=vec4(vec3(1.,.58,.18)*(1.05+uVoice*.7),al); }`,
+          float al=m*(1.-uSplit*.92)*uShow*(1.-uWave*.75); gl_FragColor=vec4(mix(vec3(1.,.58,.18),uTint*uTint,uTintK)*(1.05+uVoice*.7),al); }`,
     }));
     m.rotation.set(tilt[0], tilt[1], 0); m.userData.speed = speed; rings.push(m); group.add(m);
   };
@@ -72,7 +73,7 @@ export function buildOrb({ mobile }) {
   g.boundingSphere = new THREE.Sphere(V(0, 0, 0), 1);
   const points = new THREE.Points(g, new THREE.ShaderMaterial({
     uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `attribute vec4 aR; attribute float aT; uniform float uTime,uVoice,uWave,uSplit,uPulse,uSpin,uPx,uPick,uShow; uniform vec3 uMouse; uniform vec3 uCol[5];
+    vertexShader: `attribute vec4 aR; attribute float aT; uniform float uTime,uVoice,uWave,uSplit,uPulse,uSpin,uPx,uPick,uShow,uTintK; uniform vec3 uTint; uniform vec3 uMouse; uniform vec3 uCol[5];
       varying vec3 vC; varying float vA; ${NOISE}
       vec3 rotY(vec3 p,float a){ float c=cos(a),s=sin(a); return vec3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z); }
       void main(){
@@ -91,7 +92,7 @@ export function buildOrb({ mobile }) {
         vec4 mv=viewMatrix*wp; gl_Position=projectionMatrix*mv;
         float sc=length(modelMatrix[0].xyz); gl_PointSize=clamp(uPx*sc*(.0011+aR.y*aR.y*.0024)*(1.+on*uSplit*.4)/-mv.z,1.,26.);
         vec3 gold=mix(vec3(1.,.42,.07),vec3(1.,.72,.34),aR.z); vec3 tc=uCol[int(aT+.5)];
-        vC=mix(gold,tc*tc*1.4,d); vA=(.16+.6*aR.w)*(.7+.3*sin(uTime*2.+aR.x*40.))*uShow*(.7+uWave*(1.-uSplit)*.9+uVoice*.4+on*uSplit*.4);
+        vC=mix(mix(gold,uTint*uTint*1.3,uTintK),tc*tc*1.4,d); vA=(.16+.6*aR.w)*(.7+.3*sin(uTime*2.+aR.x*40.))*uShow*(.7+uWave*(1.-uSplit)*.9+uVoice*.4+on*uSplit*.4);
       }`,
     fragmentShader: 'varying vec3 vC; varying float vA; void main(){ float d=length(gl_PointCoord-.5); float a=smoothstep(.5,.05,d); gl_FragColor=vec4(vC,a*a*vA); }',
   }));
@@ -121,6 +122,7 @@ export function buildOrb({ mobile }) {
       spin += vel + dt * (pick >= 0 ? 0.03 : 0.13); U.uSpin.value = spin; U.uPick.value = pick;
       const k = U.uSplit.value, show = U.uShow.value;
       shellA.rotation.set(t * 0.12, t * 0.2, 0); shellB.rotation.set(-t * 0.1, t * 0.13, t * 0.05);
+      wireMat.color.set('#ffb350').lerp(U.uTint.value, U.uTintK.value); shellB.material.color.copy(wireMat.color); light.color.set('#ffb45c').lerp(U.uTint.value, U.uTintK.value);
       const voice = U.uVoice.value; shellA.scale.setScalar(1 + voice * 0.12); wireMat.opacity = 0.42 * (1 - k) * show * (1 - U.uWave.value * 0.55); shellB.material.opacity = 0.2 * (1 - k) * show * (1 - U.uWave.value * 0.7);
       rings.forEach((m, i) => { m.rotation.z += m.userData.speed * dt * (1 + voice * 3); });
       core.visible = k < 0.98; core.scale.setScalar(1 - k * 0.7);

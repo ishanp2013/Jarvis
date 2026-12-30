@@ -7,6 +7,7 @@ import * as THREE from "./vendor/three.module.min.js";
 const TINT = {
   idle: [1.0, 0.69, 0.25], listening: [0.45, 0.85, 1.0], transcribing: [0.6, 0.8, 1.0],
   thinking: [1.0, 0.55, 0.15], speaking: [1.0, 0.75, 0.32], starting: [0.8, 0.5, 0.2],
+  research: [0.66, 0.45, 1.0], work: [0.25, 1.0, 0.6], ask: [1.0, 0.3, 0.36], focus: [0.5, 0.7, 1.0],   // the cockpit's modes
 };
 
 function glowTexture() {  // a soft round light, drawn once
@@ -121,6 +122,7 @@ export function startCore3D(host) {
     spin += ((st.state === "thinking" ? 3.2 : 1 + amp) - spin) * 0.05;
     const c = TINT[st.state] || TINT.idle;
     color.lerp(new THREE.Color(c[0], c[1], c[2]), 0.08);
+    root.traverse((o) => { if (o.material && o.material.color && o !== heart) o.material.color.copy(color); });  // each material keeps its own copy
 
     coreMat.uniforms.uPulse.value = amp; coreMat.uniforms.uTime.value = t;
     core.rotation.y += dt * 0.3 * spin;

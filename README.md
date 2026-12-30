@@ -51,12 +51,13 @@ The dashboard has a tab for each part of Jarvis. The names and school items in t
 14. [Background tasks, places and screen control](#background-tasks-places-and-screen-control)
 15. [Focus mode (study / do not disturb)](#focus-mode-study--do-not-disturb)
 16. [Showing and teaching](#showing-and-teaching) (explaining with cards, pointing, scheduled jobs)
-17. [Briefings and the Today tab](#briefings-and-the-today-tab)
-18. [More features](#more-features)
-19. [Things you can say](#things-you-can-say)
-20. [Privacy and safety](#privacy-and-safety)
-21. [Troubleshooting](#troubleshooting)
-22. [Project layout and tests](#project-layout-and-tests)
+17. [The cockpit](#the-cockpit) (a full-screen view that follows what he's doing)
+18. [Briefings and the Today tab](#briefings-and-the-today-tab)
+19. [More features](#more-features)
+20. [Things you can say](#things-you-can-say)
+21. [Privacy and safety](#privacy-and-safety)
+22. [Troubleshooting](#troubleshooting)
+23. [Project layout and tests](#project-layout-and-tests)
 
 ---
 
@@ -653,6 +654,23 @@ Good to know:
 - A small local model can get facts wrong or ring the wrong button, so check anything that matters.
 - Photos in explanations come from Wikipedia and are **off** until you set `wikipedia_contact` in `settings.json` to a web address or e-mail. Wikipedia asks programs to say who to contact, and it receives that with each photo request.
 - Press **Esc** to stop any of these.
+
+## The cockpit
+
+Press **Cockpit** at the top of the dashboard for a full-screen view with Jarvis in the middle and your calendar, tasks, messages and background work around him. **Exit cockpit** takes you back.
+
+It changes by itself:
+
+| What's happening | What you see |
+|---|---|
+| Waiting | Gold, "Standing by" |
+| He's listening or speaking | Blue while he listens, gold while he speaks, with a moving sound wave |
+| He's making slides or a document | Purple while he researches (with the sources he's reading), green while he builds it |
+| Something needs your OK | Red, with the same approval card as the dashboard. **Y** is yes and **N** is no. A card that sends something has to be clicked. |
+| Focus mode | A big countdown, what's due next, and how much he has blocked. **End early** takes you to the Focus tab. |
+| Game mode | Everything goes still, with the laptop's processor and memory |
+
+**Hide messages** covers the messages panel, and they're also hidden while your laptop screen is showing on your phone. In a narrow window the side panels are left out.
 
 ## Briefings and the Today tab
 

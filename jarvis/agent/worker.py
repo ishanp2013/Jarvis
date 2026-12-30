@@ -360,7 +360,9 @@ class Worker:
     def jobs(self):
         return [{"id": j["id"], "kind": j["kind"], "title": j["title"], "state": j["state"], "step": j["step"],
                  "result_path": j["result_path"], "error": j["error"], "updated": j["updated"],
-                 "review": j["data"].get("review", [])} for j in self.store.jobs(limit=30) if j["kind"] != "builder"]
+                 "review": j["data"].get("review", []),
+                 "sources": [str(s.get("title", ""))[:90] for s in ((j["data"].get("done") or {}).get("research") or [])[:4]
+                             if isinstance(s, dict)]} for j in self.store.jobs(limit=30) if j["kind"] != "builder"]
 
     def latest(self, kind=None):
         for j in [x for x in self.store.jobs(states=("done",), limit=50) if x["kind"] != "builder"]:

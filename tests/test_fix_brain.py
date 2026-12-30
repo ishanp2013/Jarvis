@@ -117,6 +117,33 @@ class LiveTries(Base):
         self.assertIn("time in new york", self.ask("what's the time in new york right now"))
 
 
+class SmallCommands(Base):
+    def test_focus_mode_with_a_length_needs_no_start(self):
+        f = self.brain.focus = mock.Mock(active=False)
+        f.start.return_value = {"ok": True, "seconds_left": 1800, "strict": False}
+        self.assertIn("30 minutes", self.ask("Focus mode for half an hour"))
+        f.start.assert_called_once_with(30)
+        self.ask("study for 2 hours")
+        f.start.assert_called_once()
+
+    def test_reminder_for_a_time(self):
+        self.brain.extras.remind = mock.Mock()
+        self.ask("set a reminder for 9pm to sleep")
+        at, what = self.brain.extras.remind.call_args[0]
+        self.assertEqual((at.hour, at.minute, what), (21, 0, "sleep"))
+        self.ask("set a reminder for 21:30 to pack my bag")
+        at, what = self.brain.extras.remind.call_args[0]
+        self.assertEqual((at.hour, at.minute, what), (21, 30, "pack my bag"))
+        self.ask("Remind me at 9pm to call Gran in Paris")
+        self.assertEqual(self.brain.extras.remind.call_args[0][1], "call Gran in Paris")
+
+    def test_adding_to_the_list(self):
+        for said, title in (("Add milk to my to do list", "Milk"), ("put History essay on my to-do list", "History essay"),
+                            ("add a task to email Mr Smith", "Email Mr Smith")):
+            self.ask(said)
+            self.assertIn(title, [x["title"] for x in self.brain.store.tasks()], said)
+
+
 class Cards(Base):
     def card(self):
         self.ask("restart my laptop")
@@ -130,6 +157,39 @@ class Cards(Base):
         self.assertNotIn("power_action", [c[0] for c in self.calls])
         self.card()
         self.ask("yes please")
+        self.assertEqual([c[0] for c in self.calls], ["power_action"])
+
+    def test_yes_after_something_else_is_checked_first(self):
+        self.card()
+        self.ask("don't forget to buy milk")
+        said = self.ask("yes")
+        self.assertNotIn("power_action", [c[0] for c in self.calls])
+        self.assertIn("Do you mean this", said)
+        self.assertEqual(len(self.brain.pending), 1)            # the card is still there
+        self.ask("yes")                                         # now it's clear which one
+        self.assertEqual([c[0] for c in self.calls], ["power_action"])
+
+    def test_no_to_the_check_cancels_it(self):
+        self.card()
+        self.ask("open notepad")
+        self.ask("yes")
+        self.ask("no")
+        self.assertEqual(self.brain.pending, {})
+        self.assertNotIn("power_action", [c[0] for c in self.calls])
+
+    def test_yes_to_a_newer_question_goes_to_that_question(self):
+        self.card()
+        self.brain._llm = lambda t, direct=None: (self.calls.append(("AI", t)) or "Shall I add milk to your list?", [])
+        self.ask("I'm out of milk")
+        self.ask("yes")
+        self.assertEqual(self.calls, [("AI", "yes")])
+
+    def test_a_new_card_takes_the_yes(self):
+        self.card()
+        self.ask("open notepad")
+        self.brain.pending.clear()
+        self.card()
+        self.ask("yes")
         self.assertEqual([c[0] for c in self.calls], ["power_action"])
 
     def test_old_card_needs_the_button(self):

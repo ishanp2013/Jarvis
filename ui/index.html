@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Jarvis</title>
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="cockpit.css">
 </head>
 <body>
 <div id="boot" aria-hidden="true">
@@ -19,6 +20,7 @@
     <span class="chip" id="chip-wake">Wake word</span>
     <span class="chip" id="chip-ai">AI</span>
     <span class="chip" id="chip-net">Online</span>
+    <button class="chip" id="chip-cockpit" title="Cockpit: a full-screen view of what Jarvis is doing">Cockpit</button>
     <button class="chip off" id="chip-game" title="Game mode: stops listening while you play. Click to switch.">Game mode</button>
   </div>
   <div class="clock" id="clock"></div>
@@ -546,7 +548,7 @@
     </div>
   </section>
 </main>
-<!--bridge--><script src="orb.js"></script><script src="app.js"></script>
+<!--bridge--><script src="orb.js"></script><script src="app.js"></script><script src="cockpit.js"></script>
 <script type="module">
   // The 3D core loads as a module; app.js starts it (or the 2D orb) once settings are known.
   import { startCore3D } from "./core3d.js";

@@ -1011,7 +1011,7 @@ class Api:
         vm = psutil.virtual_memory()
         return {"name": os.environ.get("COMPUTERNAME", "Laptop"), "cpu": psutil.cpu_percent(interval=0.2), "ram": vm.percent,
                 "battery": power.battery(), "keep_awake": bool(j.awake and j.awake.active), "game_mode": j.game_mode,
-                "state": j.state, "mic": j.mic_ready(),
+                "state": j.state, "mic": j.mic_ready(), "sharing": bool(j.phone and j.phone.live.watching),
                 "uptime_h": round((time.time() - psutil.boot_time()) / 3600, 1)}
 
     def screenshot(self):

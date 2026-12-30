@@ -14,6 +14,7 @@ import { buildOrb, TEAM } from './orb.js';
 import { buildRoom, loadModels, ORB, TOP } from './room.js';
 import { buildCity, PHONE, SUN } from './city.js';
 import { bus, showWho, WHO, block, type } from './ui.js';
+import { buildDeck } from './deck.js';
 
 gsap.registerPlugin(ScrollTrigger, SplitText);
 const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -42,6 +43,7 @@ async function start() {
 
   const R = buildRoom(scene, M, { mobile, low, renderer }), orb = buildOrb({ mobile: low }), C = buildCity(scene, { mobile: low });
   orb.group.position.copy(ORB); scene.add(orb.group);
+  const deck = buildDeck(scene), fromScreen = V(0, 0, 0);
   target = 86; await new Promise(r => setTimeout(r, 30));
 
   const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: low ? 2 : 4 }), composer = new EffectComposer(renderer, rt);
@@ -60,6 +62,8 @@ async function start() {
     ['voice', 0.15, V(0.02, 1.38, 1.12), V(0, 1.29, 0), 0.22], ['voice', 0.55, V(0.34, 1.56, 0.98), V(0, 1.28, 0), 0.22], ['voice', 0.95, V(-0.12, 1.44, 1.1), V(0, 1.27, 0), 0.22],
     ['team', 0.3, V(-0.2, 1.62, 1.72), V(0, 1.26, 0), 0.2], ['team', 0.85, V(0.25, 1.56, 1.62), V(0, 1.27, 0), 0.2],
     ['screen', 0.14, at(0.56, 0.02, 0.02), scr.clone(), 0.17], ['screen', 0.5, at(0.5, -0.05, 0), scr.clone().add(V(0.02, 0, 0)), 0.17], ['screen', 0.9, at(0.55, 0.06, 0.03), scr.clone(), 0.17],
+    ['cockpit', 0.14, V(0, 1.4, 1.98), V(0, 1.33, 0), 0.19], ['cockpit', 0.5, V(-0.3, 1.45, 1.96), V(0, 1.33, 0), 0.2], ['cockpit', 0.9, V(0.3, 1.4, 1.95), V(0, 1.33, 0), 0.2],
+    ['point', 0.14, V(0.1, 1.42, 1.72), V(0, 1.31, 0.05), -0.22], ['point', 0.55, V(-0.06, 1.36, 1.58), V(0, 1.3, 0.05), -0.22], ['point', 0.9, V(-0.2, 1.4, 1.74), V(0, 1.31, 0.05), -0.22],
     ['school', 0.16, V(-0.42, 1.5, 1.85), V(-0.64, 1.24, 0), -0.23], ['school', 0.5, V(-0.84, 1.46, 1.98), V(-0.65, 1.38, 0.05), -0.23], ['school', 0.9, V(-0.5, 1.44, 1.96), V(-0.65, 1.38, 0.06), -0.23],
     ['focus', 0.2, V(0.75, 1.56, 2.3), V(0.05, 1.12, 0), 0.2], ['focus', 0.85, V(-0.6, 1.66, 2.25), V(0.05, 1.12, 0), 0.2],
     ['phone', 0.08, V(0, 1.82, 0.7), V(0, 1.72, -4), 0], ['phone', 0.18, V(0, 1.78, -1.1), V(0, 1.7, -9), -0.06], ['phone', 0.34, V(0.6, 2.3, -4.7), V(0, 2.3, -9), -0.2],
@@ -87,7 +91,7 @@ async function start() {
   });
   const words = () => {
     $$('.flow h2, #outro h2, #team h2, #focus h2').forEach(el => { const s = new SplitText(el, { type: 'lines,words', linesClass: 'ln', mask: 'lines' }); gsap.from(s.words, { yPercent: 112, duration: 1.1, ease: 'expo.out', stagger: 0.05, scrollTrigger: { trigger: el, start: 'top 86%' } }); });
-    for (const id of ['#voice', '#screen', '#school', '#phone']) {
+    for (const id of ['#voice', '#screen', '#cockpit', '#point', '#school', '#phone']) {
       const steps = $$(`${id} .step`);
       stepSets.push([id.slice(1), steps]);
     }
@@ -125,11 +129,11 @@ async function start() {
   function frame() {
     const now = performance.now(), raw = (now - prev) / 1000, dt = Math.min(raw, 0.05); prev = now; time += dt; const t = time, y = lenis.scroll;
     cur = order.reduce((a, k) => (y >= chs[k].top - H * 0.5 ? k : a), 'hero');
-    const pV = P('voice', y), pT = P('team', y), pS = P('screen', y), pL = P('school', y), pF = P('focus', y), pP = P('phone', y), pFe = P('features', y), pSe = P('setup', y), pSa = P('safe', y), pO = P('outro', y);
+    const pV = P('voice', y), pT = P('team', y), pS = P('screen', y), pL = P('school', y), pF = P('focus', y), pP = P('phone', y), pC = P('cockpit', y), pQ = P('point', y), pFe = P('features', y), pSe = P('setup', y), pSa = P('safe', y), pO = P('outro', y);
 
     moveSteps(y); path(y); const k = damp(dt, intro < 1 ? 1.9 : 6); cam.lerp(pp, k); look.lerp(pt, k); sh += (ps - sh) * k; ms.lerp(mouse, damp(dt, 4));
     right.subVectors(look, cam); const far = Math.min(right.length(), 6); right.normalize().cross(up).normalize();
-    const calm = cur === 'screen' ? 0.35 : 1; const back = W < 861 ? { hero: 1.3, voice: 1.5, team: 1.6, screen: 1.75, school: 1.75, focus: 1.45, phone: 1 + 0.45 * smooth(0.2, 0.4, pP) }[cur] ?? 1 : 1; pull += (back - pull) * damp(dt, 5); camera.position.copy(look).addScaledVector(tmp.subVectors(cam, look), pull).addScaledVector(right, ms.x * 0.055 * far * calm).addScaledVector(up, ms.y * 0.032 * far * calm); camera.lookAt(look);
+    const calm = cur === 'screen' ? 0.35 : 1; const back = W < 861 ? { hero: 1.3, voice: 1.5, team: 1.6, screen: 1.75, cockpit: 1.65, point: 1.75, school: 1.75, focus: 1.45, phone: 1 + 0.45 * smooth(0.2, 0.4, pP) }[cur] ?? 1 : 1; pull += (back - pull) * damp(dt, 5); camera.position.copy(look).addScaledVector(tmp.subVectors(cam, look), pull).addScaledVector(right, ms.x * 0.055 * far * calm).addScaledVector(up, ms.y * 0.032 * far * calm); camera.lookAt(look);
     const narrow = W < 861; camera.fov = narrow ? 48 : lerp(36, 40, smooth(0.05, 0.2, pP)); camera.setViewOffset(W, H, narrow ? 0 : -sh * W, narrow && cur !== 'outro' && !chs[cur].el.classList.contains('flow') ? H * 0.19 : 0, W, H);
     const outside = camera.position.z < -0.95; if (outside !== wasOut) { wasOut = outside; R.room.visible = !outside; C.home.visible = outside; }
 
@@ -140,7 +144,11 @@ async function start() {
     const rise = smooth(0.0, 0.75, pO), sunny = pSa > 0.55 || pO > 0; const dim = cur === 'screen' ? 1 - smooth(0.02, 0.12, pS) * (1 - smooth(0.94, 1, pS)) * 0.93 : 1;
     u.uSunK.value = sunny ? 1 : 0; C.U.uSunY.value = lerp(-0.1, 0.17, rise); if (sunny) { sunAt.copy(SUN).multiplyScalar(150); sunAt.y = lerp(-26, 30, rise); sunAt.add(tmp.set(0, 0, -10)); orb.group.position.copy(sunAt); orb.group.scale.setScalar(95); orb.group.lookAt(camera.position); }
     else { const mv = smooth(0.0, 0.16, pL) * (1 - smooth(0.0, 0.14, pF)); orb.group.position.set(lerp(ORB.x, -0.65, mv), lerp(ORB.y, 1.42, mv) + Math.sin(mv * Math.PI) * 0.12, lerp(ORB.z, -0.02, mv)); moved = mv; orb.group.position.y += Math.sin(t * 0.9) * 0.008; orb.group.scale.setScalar(1 - moved * 0.32); orb.group.rotation.set(-ms.y * 0.16 * (1 - sp), ms.x * 0.24 * (1 - sp), 0); }
-    orb.group.visible = sunny || !outside; u.uShow.value += ((sunny ? 1 : dim * (1 - smooth(0.0, 0.07, pP))) - u.uShow.value) * damp(dt, 7); orb.light.distance = sunny ? 0 : 5; orb.light.visible = !sunny;
+    R.screen.getWorldPosition(fromScreen);
+    const D = deck.update(t, dt, pC, pQ, fromScreen, W < 861);
+    u.uTintK.value += (D.tintK - u.uTintK.value) * damp(dt, 6); u.uTint.value.copy(deck.tint);
+    if (D.follow > 0 && !sunny) { orb.group.position.lerp(D.at, D.follow); orb.group.scale.multiplyScalar(lerp(1, 0.3, D.follow)); }
+    orb.group.visible = sunny || !outside; u.uShow.value += ((sunny ? 1 : dim * (1 - smooth(0.0, 0.07, pP)) * (1 - (D.hide || 0) * 0.85)) - u.uShow.value) * damp(dt, 7); orb.light.distance = sunny ? 0 : 5; orb.light.visible = !sunny;
     u.uPx.value = R.dust.material.uniforms.uPx.value = H * dpr * 0.9;
     ray.setFromCamera(ms, camera); if (seen && !outside) { plane.setFromNormalAndCoplanarPoint(tmp.subVectors(camera.position, orb.group.position).normalize(), orb.group.position); if (ray.ray.intersectPlane(plane, tmp)) u.uMouse.value.copy(tmp); } else u.uMouse.value.set(99, 99, 99);
     if (seen && frames % 2 === 0) probe(); else if (!seen && drag === null) hover = null;
@@ -152,7 +160,7 @@ async function start() {
     // the room
     if (R.room.visible) {
       R.setShot(cur === 'screen' ? Math.min(3, Math.floor(pS * 4)) : cur === 'focus' ? 2 : 0);
-      R.update(t, dt, { school: pL, focus: pF, work: 1 }); R.cone.material.uniforms.uK.value = u.uShow.value * (1 - sp * 0.6) * (1 - moved);
+      R.update(t, dt, { school: pL, focus: pF, work: 1 }); R.cone.material.uniforms.uK.value = u.uShow.value * (1 - sp * 0.6) * (1 - moved) * (1 - D.follow) * (1 - D.tintK * 0.7);
       const fo = smooth(0.05, 0.3, pF) * (1 - smooth(0.9, 1, pF)); R.lamp.intensity = lerp(9, 5, fo) * intro; R.globe.intensity = lerp(1.6, 0.35, fo) * intro;  R.moon.intensity = lerp(1.1, 1.9, fo);
       if (cur === 'focus' && pF > 0.3 && pF < 0.9) { abandon += dt; if (abandon > 3.4) { abandon = 0; const i = thing++ % 4; R.throwAt(i); } } else abandon = 2.4;
       const moving = (cur === 'school' || cur === 'focus' || frames < 40); tShadow += dt; renderer.shadowMap.autoUpdate = false; if ((moving && !(low && frames % 2)) || tShadow > 1.5) { renderer.shadowMap.needsUpdate = true; tShadow = 0; }

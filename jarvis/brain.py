@@ -1105,6 +1105,24 @@ class Brain:
         p = self.pending.get(self._yes_to)
         return p if p and self._fresh(p) else None
 
+    def _moved_on(self, text):
+        """Said something else instead of answering a card: a later "yes" isn't for that card any more. The card stays."""
+        card, t = self._asked_card(), text.lower().strip().rstrip(".!?")
+        if not card or YES_RE.match(t) or NO_RE.match(t) or re.match(r"^(?:stop|cancel|abort) (?:everything|all)$", t):
+            return
+        if card["tool"] == "builder_apply" and self._about_waiting_change(t):      # still about that change
+            return
+        self._yes_to = None
+
+    def _which_yes(self):
+        """A "yes" with an older card still waiting and nothing asked since: check what it's for, never just do it."""
+        card = next((p for p in reversed(list(self.pending.values())) if p.get("mode") == "voice" and self._fresh(p)), None)
+        last = [m["text"] for m in self.store.recent_messages(4, self.channel) if m["role"] == "assistant"][-1:]
+        if not card or last and "?" in last[0][-120:]:      # he asked something else, so the yes answers that
+            return None
+        self._yes_to, self._carded = card["id"], True
+        return f"Do you mean this: {card['title']}? Say yes to go ahead, or no to cancel it."
+
     def _drop_card(self, pid, result):
         if self.pending.pop(pid, None):
             self.emit("approval_done", {"id": pid, "result": result})
@@ -1381,6 +1399,8 @@ class Brain:
         self.source = source
         self.wants_reply = False
         self.request = text  # the user's own words: what may trigger an unconfirmed send
+        if source != "schedule":
+            self._moved_on(text)
         self._reply_agent = channel
         self.store.add_message("user", text, None, channel)
         self.emit("message", {"role": "user", "text": text, "channel": channel})
@@ -1598,7 +1618,8 @@ class Brain:
     def _focus_command(self, t):
         """Voice and chat for focus mode. Returns what to say, or None when t isn't about focus mode."""
         f = self.focus
-        if m := FOCUS_START_RE.match(t):
+        # "focus mode for half an hour": with a length, it needs no "start"
+        if m := FOCUS_START_RE.match(t) or re.match(r"^(?:focus|(?:focus|study|do not disturb|dnd) mode) for ", t) and FOCUS_START_RE.match("start " + t):
             if f.active:
                 return "Focus mode is already on."
             minutes = None
@@ -1657,6 +1678,8 @@ class Brain:
         if not card and YES_RE.match(t) and re.search(r"\b(?:send|approve|confirm)\b", t) and any(
                 p.get("mode") == "button" and self._fresh(p) for p in list(self.pending.values())):
             return "For safety, please press the approve button on the card to send that."
+        if not card and YES_RE.match(t) and (reply := self._which_yes()):
+            return reply
         if not card and not self.pending and YES_RE.match(t):      # a yes right after something was called off
             last = [m["text"] for m in self.store.recent_messages(4, self.channel) if m["role"] == "assistant"][-1:]
             if last and re.match(r"^(?:cancelled|canceled|okay, i won't)\b", last[0], re.I):
@@ -2063,6 +2086,12 @@ class Brain:
         self.store.log("settings", f"Personality set to {key} by voice")
         return personality.SWITCHED.get(key) or f"Okay, I'm {key} from now on."
 
+    def _as_said(self, words):
+        """The user's own capitals for `words` (commands are matched in lower case)."""
+        said = self.request or ""
+        i = said.lower().find(words.lower())
+        return said[i:i + len(words)] if i >= 0 else words
+
     def _task_command(self, t):
         from .agent import dates
         from .extras import _EVERY
@@ -2072,15 +2101,18 @@ class Brain:
                 or m(r"^what (?:do i|have i got to|should i) (?:need to )?(?:do|work on)(?: next| today| now)?\??$") \
                 or m(rf"^(?:what are |show |list |read |check )?(?:me )?(?:my )?(?:tasks|assignments|homework|deadlines|to ?do list){when}\??$"):
             return self.agent.summary()
-        if (r := m(r"^(?:remind me|set (?:me )?a reminder)\b(?: for)? ?(.+)$")) and not _EVERY.search(t) and (timed := read_time(r.group(1))):
+        if (r := m(r"^(?:remind me|set (?:me )?a reminder)\b(?: for)? ?(.+)$")) and not _EVERY.search(t) and (
+                timed := read_time(r.group(1)) or read_time(re.sub(r"^(?=\d{1,2}(?::\d\d)? ?[ap]\.?m\b|\d{1,2}:\d\d\b|noon\b|midnight\b)", "at ", r.group(1)))):
             at, what = timed
             what = re.sub(r"^(?:to|that|about)\s+", "", what).strip(" ,") or "you asked me to remind you"
+            what = self._as_said(what)
             self.extras.remind(at, what)
             day = dates.say(at.date().isoformat())
             return f"I'll remind you {'' if day in ('today', 'tomorrow') else 'on '}{day} at {at:%H:%M}: {what}."
-        if r := m(r"^(?:add (?:a )?task(?: to)?|add to my (?:to ?do list|tasks)|remind me|put on my list)(?: to)? (.+)$"):
+        if r := m(r"^(?:add|put) (?!an? task\b|task\b)(.+?) (?:to|on|onto|in) (?:my |the )?(?:to[ -]?dos?(?: list)?|tasks|task list)$") \
+                or m(r"^(?:add (?:a )?task(?: to)?|add to my (?:to[ -]?do list|tasks)|remind me|put on my list)(?: to)? (.+)$"):
             title, due = read_due(r.group(1).strip(" ,"))        # "remind me to call gran tomorrow"
-            title = re.sub(r"^(?:to|that|about) ", "", title)
+            title = self._as_said(re.sub(r"^(?:to|that|about) ", "", title))
             title = title[:1].upper() + title[1:]
             self.store.add_task(title, due=due, source="you")
             self.store.log("task", f"Added task: {title}")
