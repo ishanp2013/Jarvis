@@ -643,7 +643,7 @@ Voice: "start focus mode", "start study mode for 2 hours", "how long is left?", 
 | "Explain to me visually how 2 times 3 is 6" | A counting picture, drawn without the AI so the sum is always right. |
 | "Explain this page" | He reads the window in front and rings the words he's talking about. |
 | "Show me how to save this as a copy" | He rings the button to click, waits for you to click it, then shows the next one. He never clicks for you. |
-| *(hold the talk key, circle something)* "What's this?" | Answers about the part you circled. Needs press-and-talk. |
+| *(hold the talk key, circle something)* "What's this?" | Answers about the part you circled. A gold line and a little Jarvis orb follow your mouse so you can aim, and "Got it" flashes when the circle counts. Needs press-and-talk. |
 | "Quiz me on fractions", "Chart my reading: Monday 10, Tuesday 25" | A quiz or chart in a small window. |
 | "Remember how to do this as morning setup" | After a screen task, saves the way he did it. Say "do morning setup" later. |
 | "Every weekday at 8, sum up the tech news" | A scheduled job. "What's scheduled?" and "cancel the tech news schedule" manage it. |

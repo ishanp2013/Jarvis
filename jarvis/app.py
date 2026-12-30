@@ -395,12 +395,39 @@ class Jarvis:
         """While the talk key is held: if the mouse circles something, that is what "this" means."""
         import ctypes
         from ctypes import wintypes
-        point, path = wintypes.POINT(), []
-        while not done.wait(0.03) and len(path) < 2000:
+        # real pixels: with the screen zoomed (125%), Windows otherwise reports the mouse somewhere else
+        ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+        point, path, trail = wintypes.POINT(), [], None
+        while not done.wait(0.02) and len(path) < 3000:
             ctypes.windll.user32.GetPhysicalCursorPos(ctypes.byref(point))
-            if not path or path[-1] != (point.x, point.y):
-                path.append((point.x, point.y))
+            if path and path[-1] == (point.x, point.y):
+                continue
+            path.append((point.x, point.y))
+            new = path[-1:]
+            # only once the mouse really moves, so just talking shows nothing
+            if not trail and abs(point.x - path[0][0]) + abs(point.y - path[0][1]) > 40:
+                trail, new = self._start_trail(), path
+            if trail:
+                try:
+                    trail.stdin.write("".join(f"{x} {y}\n" for x, y in new))
+                    trail.stdin.flush()
+                except OSError:
+                    pass
+        if trail:                    # gone before the circled part is pictured
+            try:
+                trail.stdin.close()
+                trail.wait(1)
+            except (OSError, subprocess.TimeoutExpired):
+                trail.kill()
         self.brain.extras.mouse_drew(path)
+
+    def _start_trail(self):
+        try:
+            return subprocess.Popen([sys.executable, str(Path(__file__).with_name("trail.py"))], stdin=subprocess.PIPE,
+                                    text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError:
+            log.warning("couldn't draw the pointing line", exc_info=True)
+            return None
 
     def _ptt_up(self):
         if drawing := getattr(self, "_drawing", None):

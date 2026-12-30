@@ -399,7 +399,12 @@ class Extras:
         box = circled(points)
         if box:
             try:
-                self.circle = {"png": screen.capture(region=(box[0], box[1], box[0] + box[2], box[1] + box[3])), "at": time.time()}
+                region = (box[0], box[1], box[0] + box[2], box[1] + box[3])
+                self.circle = {"png": screen.capture(region=region), "at": time.time()}
+                # a short ring, so you can see the circle counted
+                ring = subprocess.Popen([sys.executable, str(Path(__file__).with_name("point.py")), *map(str, region), "Got it"],
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                threading.Timer(1.2, ring.kill).start()
             except Exception:
                 log.warning("couldn't picture the circled area", exc_info=True)
 
