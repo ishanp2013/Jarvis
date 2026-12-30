@@ -10,12 +10,28 @@ from .config import HOME
 DB_FILE = HOME / "jarvis.db"
 
 # Anything that looks like a credential is masked before it reaches disk.
+_PASS = r"(?:api[_ -]?key|pass(?:word|code|wd)|pwd)"
+_WORD = rf"(?:{_PASS}|token|secret)"
+_VALUE = r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s"']+)"""
+_CODE = r"""["']?(?=[^\s"']*\d)(?=[^\s"']*[A-Za-z])[^\s"']{6,}"""      # letters and digits together: not an ordinary word
+_PLAIN = ("wrong|right|correct|incorrect|required|needed|missing|expired|invalid|saved|stored|kept|set|not|never|no|the|a|an|on|in|at|for|"
+          "to|too|very|so|still|now|only|out|weak|strong|easy|hard|long|short|safe|secure|hidden|empty|different|changed|being|what|that|"
+          "something|used|asked|written|always|probably|also")
 _SECRET_PATTERNS = [
-    re.compile(r"(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*"),
-    re.compile(r"(?i)((?:api[_-]?key|token|password|secret|xi-api-key)[\"'=:\s]+)[^\s\"',]+"),
+    re.compile(r"(?i)(bearer\s+)(?=\S*\d|\S{20})[A-Za-z0-9\-._~+/]{8,}=*"),
+    re.compile(rf"(?i)({_WORD}[\"']?\s*=\s*){_VALUE}"),                                   # token=abc
+    re.compile(rf"(?i)({_WORD}[\"']\s*:\s*){_VALUE}"),                                    # "secret": "abc"
+    re.compile(rf"(?i)({_PASS}\s*:\s*){_VALUE}"),                                        # password: abc
+    re.compile(rf"(?i)({_PASS}\s+(?:is|was|=)\s+(?!(?:{_PLAIN})\b)){_VALUE}"),            # my password is abc
+    re.compile(rf"(?i)({_WORD}(?:\s*:|\s+is)?\s+){_CODE}"),                              # the token abc123
     re.compile(r"AIza[0-9A-Za-z\-_]{30,}"),
-    re.compile(r"sk_[0-9a-f]{20,}"),
-    re.compile(r"[MN][A-Za-z\d]{23,25}\.[\w-]{6}\.[\w-]{27,}"),  # Discord token shape
+    re.compile(r"(?<![A-Za-z0-9])(?:sk|gsk|pk|rk|ntn|secret|gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])(?:sk|xai)-(?=[\w-]*\d)[\w-]{16,}"),
+    re.compile(r"(?<![A-Za-z0-9])xox[a-z]-[\w-]{10,}"),                                  # Slack
+    re.compile(r"(?<!\d)\d{8,10}:[\w-]{30,}"),                                          # Telegram
+    re.compile(r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*"),                                   # Home Assistant, Microsoft
+    re.compile(r"\bya29\.[\w-]{20,}"),                                                 # Google
+    re.compile(r"[MNO][A-Za-z\d_-]{23,27}\.[\w-]{6}\.[\w-]{27,}"),  # Discord token shape
 ]
 
 
@@ -27,18 +43,16 @@ def redact(text: str) -> str:
     return text
 
 
-class RedactingFilter(logging.Filter):
-    def filter(self, record):
-        record.msg = redact(str(record.msg))
-        if record.args:
-            record.args = tuple(redact(a) if isinstance(a, str) else a for a in record.args)
-        return True
+class RedactingFormatter(logging.Formatter):
+    """Masks the finished line, so errors and their tracebacks are covered too."""
+
+    def format(self, record):
+        return redact(super().format(record))
 
 
 def setup_logging():
     handler = logging.FileHandler(HOME / "jarvis.log", encoding="utf-8")
-    handler.addFilter(RedactingFilter())
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    handler.setFormatter(RedactingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     root.addHandler(handler)
@@ -155,6 +169,13 @@ class Store:
     def add_task(self, title, details="", kind="other", due=None, importance=3, source="you", source_ref="", status="open"):
         if source_ref and self._query("SELECT 1 FROM tasks WHERE source_ref=?", (source_ref,)):
             return None  # already on the list
+        if source == "classroom" and "@" in source_ref:      # "classroom:id@when it was edited": the teacher changed a post you already have
+            rows = self._query("SELECT id, status, due FROM tasks WHERE substr(source_ref, 1, ?)=? ORDER BY id DESC",
+                               (source_ref.index("@") + 1, source_ref[:source_ref.index("@") + 1]))
+            if rows:
+                if due and due != rows[0][2] and rows[0][1] in ("open", "maybe"):
+                    self.update_task(rows[0][0], due=due, reminded="")
+                return None
         if source != "you" and self._query("SELECT 1 FROM tasks WHERE status='open' AND lower(title)=lower(?) AND IFNULL(due,'')=?",
                                            (redact(title)[:200], due or "")):
             return None  # the same work found twice (an email and a calendar entry)

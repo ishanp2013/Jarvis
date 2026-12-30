@@ -96,7 +96,7 @@ def place(hwnd, spot, screen=None):
 
 def _window_for(app, launch=True):
     hits = [w for w in win.find_windows(app) if w[2] not in win.PROTECTED or w[2] == "explorer" and app.lower() in ("file explorer", "explorer")]
-    if hits or not launch:
+    if hits or not launch or app.lower().strip() in win._NOT_APPS:
         return hits[0] if hits else None
     reply = win.open_app(app)
     if reply.startswith("I couldn't"):
@@ -110,11 +110,35 @@ def _window_for(app, launch=True):
     return None
 
 
+_ALL = re.compile(r"(?:all|everything|all (?:of )?(?:the |my |these )?(?:open )?(?:windows|apps)|every (?:window|app))")
+_SIZE = r"(maximi[sz]e|make full ?screen|full ?screen|minimi[sz]e|hide)"
+_ANOTHER_JOB = re.compile(r"(?:play|open|close|start|launch|search|send|turn|lock|set|tell|go|mute|pause|take|call|message|type|show|put|move|snap|find|"
+                          r"read|check|remind|write|click|press|switch|make|then)\b")
+
+
+def _several(clause):
+    """"spotify and discord" to maximise or minimise -> one clause each; None when the second half is another job altogether."""
+    app, spot, screen = clause
+    if spot not in ("maximise", "minimise") or not re.search(r"\s+and\s+", app):
+        return [clause]
+    out = []
+    for name in re.split(r"\s+and\s+(?:the\s+)?", app):
+        if re.match(_SIZE + r"\s", name):
+            out.append(_clause(name))
+        elif _ANOTHER_JOB.match(name):
+            return None
+        else:
+            out.append((name, spot, screen))
+            continue
+        spot, screen = out[-1][1:]
+    return out
+
+
 def _clause(text):
     """'notepad on the left' -> ('notepad', 'left', None); 'maximise discord' -> ('discord', 'maximise', None)."""
     t = text.strip(" ,.").lower()
     t = re.sub(r"^(?:and\s+|then\s+)+", "", t)
-    if m := re.match(r"^(maximi[sz]e|make full ?screen|full ?screen|minimi[sz]e|hide)\s+(?:the\s+)?(.+?)(?:\s+(?:on|to)\s+(?:the\s+)?(" + _SCREENS + "))?$", t):
+    if m := re.match("^" + _SIZE + r"\s+(?:the\s+)?(.+?)(?:\s+(?:on|to)\s+(?:the\s+)?(" + _SCREENS + "))?$", t):
         spot = "minimise" if m[1].startswith(("minim", "hide")) else "maximise"
         return m[2], spot, m[3]
     m = re.match(r"^(?:put|move|snap|place|throw|send|open|show)?\s*(?:the\s+)?(.+?)\s+(?:on|to|in|at|into)\s+(?:the\s+)?(.+)$", t)
@@ -142,15 +166,23 @@ def parse(text):
     """[(app, spot, screen words)] when the whole request is a layout, else None."""
     parts = re.split(r",\s*|\s+and\s+(?=(?:put |move |snap |place |maximi|minimi|the )?[\w .'-]+?\s+(?:on|to|in|at)\s+(?:the\s+)?)|;\s*", text.strip().rstrip(".!?"))
     clauses = [_clause(p) for p in parts if p.strip()]
-    return clauses if clauses and all(clauses) else None
+    if not clauses or not all(clauses):
+        return None
+    split = [_several(c) for c in clauses]
+    return [c for part in split for c in part] if all(split) else None
 
 
 def arrange(clauses):
-    done, missing = [], []
+    done, missing, closed = [], [], []
     for app, spot, screen in clauses:
-        w = _window_for(app)
+        if spot in ("maximise", "minimise") and _ALL.fullmatch(app):
+            for w in [w for w in win._windows() if w[2] not in win.PROTECTED or w[2] == "explorer" and win32gui.GetClassName(w[0]) == "CabinetWClass"]:
+                place(w[0], spot, None)
+            done.append(f"everything {spot}d")
+            continue
+        w = _window_for(app, launch=spot != "minimise")          # opening something only to hide it makes no sense
         if not w:
-            missing.append(app)
+            (closed if spot == "minimise" else missing).append(app)
             continue
         place(w[0], spot, _screen_index(screen, w[0]) if screen else None)
         done.append(f"{app} {'maximised' if spot == 'maximise' else 'minimised' if spot == 'minimise' else 'on the ' + spot}")
@@ -159,4 +191,6 @@ def arrange(clauses):
     reply = ("Done: " + ", ".join(done) + ".") if done else ""
     if missing:
         reply += f" I couldn't find or open {', '.join(missing)}."
+    if closed:
+        reply += f" {', '.join(closed)} {'is' if len(closed) == 1 else 'are'}n't open."
     return reply.strip()

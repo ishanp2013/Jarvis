@@ -43,7 +43,7 @@ final class Link {
     }
 
     /** Signs this phone in without a name or password, and notes its id for the laptop to read over the cable. */
-    static void signIn(Context c, Runnable then) {
+    static void signIn(Context c, Runnable then, Runnable failed) {
         FirebaseAuth auth = FirebaseAuth.getInstance();
         if (auth.getCurrentUser() != null) {
             save(c, auth.getCurrentUser().getUid());
@@ -53,7 +53,7 @@ final class Link {
         auth.signInAnonymously().addOnSuccessListener(r -> {
             save(c, r.getUser().getUid());
             if (then != null) then.run();
-        });
+        }).addOnFailureListener(e -> failed.run());
     }
 
     private static void save(Context c, String uid) {

@@ -14,7 +14,7 @@ import subprocess
 import psutil
 import webview
 
-from . import ai, autostart, botintro, config, personality, phonelink, power, preview, providers, speech, team
+from . import ai, autostart, botintro, config, personality, phonelink, power, preview, providers, speech, storage, team
 from . import brain as brain_module
 from .agent.core import Agent
 from .agent.worker import Worker
@@ -79,7 +79,9 @@ class Jarvis:
         brain_module._AGENT[0] = self.agent  # for the AI's task tools
         brain_module._WORKER[0] = self.worker
         self.ready = {"wake": False, "stt": False}
-        self.game_mode, self._game_auto, self._game_off_checks, self._mic_before_game = False, False, 0, False
+        self.game_mode, self._game_auto, self._game_off_checks = False, False, 0
+        self._game_name, self._game_left = "", ("", [])   # the game in front; the game you switched game mode off for, and its processes
+        self._mic_lock, self._mic_paused = threading.Lock(), False   # paused: game mode has the mic off
         self.overlay = None        # pywebview window (desktop mode) or subprocess (browser mode)
         self.api = None
         self.port = None           # the local server's port
@@ -189,9 +191,12 @@ class Jarvis:
     def _watch_presence(self):
         """Notices when you come back (no keyboard or mouse for a while, then activity) and briefs you."""
         time.sleep(90)  # after starting up, give a briefing once things have settled
-        if settings.get("briefing_enabled", True) and time.time() - (settings.get("last_briefing") or 0) > 3 * 3600:
-            if _idle_seconds() < 120:
-                self.give_briefing("startup")
+        try:
+            if settings.get("briefing_enabled", True) and time.time() - (settings.get("last_briefing") or 0) > 3 * 3600:
+                if _idle_seconds() < 120:
+                    self.give_briefing("startup")
+        except Exception:
+            log.exception("startup briefing")
         away = False
         while True:
             time.sleep(10)
@@ -224,30 +229,79 @@ class Jarvis:
             return "battery below 20%"
         return None
 
+    # ---------- the microphone: open all the time for the wake word, but only while you talk with press-and-talk
+    @staticmethod
+    def _mic_always():
+        return settings.get("input_mode") != "push_to_talk"
+
+    def mic_ready(self):
+        """True if he can hear you: the mic is open, or press-and-talk will open it."""
+        if not self.listener:
+            return False
+        return bool(self.listener.stream) or (not self._mic_always() and bool(settings["mic_enabled"]) and not self._mic_paused)
+
+    def sync_mic(self):
+        """Opens or closes the mic to match the settings."""
+        if self.listener:
+            with self._mic_lock:
+                if settings["mic_enabled"] and self._mic_always() and not self._mic_paused:
+                    self.listener.start()
+                else:
+                    self.listener.stop()
+
+    def _mic_turn(self, begin):
+        """Runs begin() (which starts a recording) with the mic open. With press-and-talk it closes again afterwards."""
+        if not self.mic_ready():
+            return False
+        with self._mic_lock:
+            self.listener.start()
+            if not self.listener.stream:
+                return False
+            begin()
+        if not self._mic_always():
+            threading.Thread(target=self._mic_rest, daemon=True, name="mic-rest").start()
+        return True
+
+    def _mic_rest(self):
+        end = time.time() + 45        # longer than any recording
+        while self.listener.mode == "listening" and time.time() < end:
+            time.sleep(0.05)
+        with self._mic_lock:
+            if self.listener.stream and not self._mic_always() and (self.listener.mode == "idle" or time.time() >= end):
+                self.listener.stop()
+
+    def _from_listener(self, kind, data=None):
+        if kind == "mic" and not data.get("error"):
+            data = {**data, "on": data["on"] or self.mic_ready()}    # closed between two presses isn't switched off
+        self.emit(kind, data)
+
     # ---------- game mode: stop listening for the wake word while a game runs
     def set_game_mode(self, on, auto=False, game=""):
         if on == self.game_mode:
             self._game_auto = self._game_auto and auto
             return "Game mode is already " + ("on." if on else "off.")
         self.game_mode, self._game_auto, self._game_off_checks = on, auto and on, 0
-        if on:
-            self._mic_before_game = bool(self.listener and self.listener.stream)
-            if self.listener:
-                self.listener.stop()
-        elif self._mic_before_game and settings["mic_enabled"] and self.listener:
-            self.listener.start()
+        if not auto:         # switched off by you while the game runs: it stays off until that game has closed
+            self._game_left = ("", []) if on else (self._game_name, _processes(self._game_name))
+        self._mic_paused = on
+        self.sync_mic()
         self.emit("game_mode", {"on": on, "auto": auto, "game": game})
         self.store.log("settings", f"Game mode {'on' if on else 'off'}" + (f" ({game} detected)" if game else ""))
         if on:
             return ("Game mode on. I've stopped listening so your game runs smoothly. "
                     + ("I'll come back when you close it." if auto else "Type game mode off, or press the Game mode chip, to bring me back."))
-        return "Game mode off. Listening again." if self._mic_before_game else "Game mode off."
+        return "Game mode off. Listening again." if self.mic_ready() else "Game mode off."
 
     def _check_game(self):
         if not settings.get("game_mode_auto", True):
             return
         playing, name = gamemode.detect()
-        if playing and not self.game_mode:
+        left, running = self._game_left
+        if left and not any(p.is_running() for p in running):
+            self._game_left = left, running = "", []
+        if playing:
+            self._game_name = name
+        if playing and not self.game_mode and name != left:
             self.set_game_mode(True, auto=True, game=name)
         elif not playing and self.game_mode and self._game_auto:
             self._game_off_checks += 1
@@ -257,8 +311,14 @@ class Jarvis:
             self._game_off_checks = 0
 
     # ---------- floating orb
+    def overlay_on(self):
+        """Is the orb really there? Its little process can end without being asked to."""
+        if isinstance(self.overlay, subprocess.Popen) and self.overlay.poll() is not None:
+            self.overlay = None
+        return bool(self.overlay)
+
     def show_overlay(self, on):
-        if on == bool(self.overlay):
+        if on == self.overlay_on():
             return
         if not on:
             o, self.overlay = self.overlay, None
@@ -273,7 +333,13 @@ class Jarvis:
                                                  height=OVERLAY_SIZE, x=x, y=y, frameless=True, on_top=True,
                                                  transparent=True, easy_drag=True, resizable=False,
                                                  min_size=(OVERLAY_SIZE, OVERLAY_SIZE), background_color="#090603")
-            self.overlay.events.shown += lambda: threading.Thread(target=_round_window, daemon=True).start()
+            orb = self.overlay
+
+            def closed():
+                if self.overlay is orb:
+                    self.overlay = None
+            orb.events.closed += closed
+            orb.events.shown += lambda: threading.Thread(target=_round_window, daemon=True).start()
         elif self.port:  # browser mode: a small helper process showing the same page from the local server
             self.overlay = subprocess.Popen([sys.executable, "-m", "jarvis", "--overlay", str(self.port), str(x), str(y),
                                              str(os.getpid())],
@@ -318,13 +384,14 @@ class Jarvis:
     # ---------- startup
     def boot(self):
         try:
-            self.listener = Listener(speech.WakeWord(), self._on_utterance, self._on_wake, self.emit)
+            wake = speech.WakeWord()
             self.ready["wake"] = True
-            if settings["mic_enabled"]:
-                self.listener.start()
         except Exception as e:
             log.exception("wake word init")
-            self.emit("warning", {"text": f"Wake word unavailable: {e}"})
+            self.emit("warning", {"text": f"Wake word unavailable: {e}. The talk key and the Talk button still work."})
+            wake = NoWakeWord()
+        self.listener = Listener(wake, self._on_utterance, self._on_wake, self._from_listener)
+        self.sync_mic()
         self.hold_to_talk = hotkey.HoldToTalk(lambda: settings.get("ptt_key"),
                                               lambda: settings.get("input_mode") == "push_to_talk",
                                               self._ptt_down, self._ptt_up)
@@ -360,6 +427,9 @@ class Jarvis:
         me.cpu_percent()
         while True:
             time.sleep(3)
+            if settings.problem and self.api:         # the settings file couldn't be read: say so once
+                said, settings.problem = settings.problem, ""
+                self.api.note(said)
             try:
                 self._check_game()
             except Exception:
@@ -386,7 +456,7 @@ class Jarvis:
             return
         self.speaker.stop()
         self.brain.interrupt()
-        if self.listener.ptt_begin():
+        if self._mic_turn(self.listener.ptt_begin):
             self.emit("wake", {})
         self._drawing = threading.Event()
         threading.Thread(target=self._follow_mouse, args=(self._drawing,), daemon=True).start()
@@ -470,13 +540,13 @@ class Jarvis:
         # After answering a spoken request, listen again without the wake word: only when Jarvis asked something
         # ("smart", the default), after every reply ("always"), or never ("off").
         mode = settings.get("follow_up_mode", "smart")
-        seconds = float(settings["follow_up_seconds"])
-        if self.voice_turn and self.listener and self.listener.stream and seconds > 0 and mode != "off":
+        seconds = float(settings["follow_up_seconds"] or 0)
+        if self.voice_turn and self.mic_ready() and seconds > 0 and mode != "off":
             asked = bool(getattr(self.brain, "wants_reply", False))
             if mode == "always" or asked:
                 log.info("follow-up: listening for %.0fs (%s)", seconds, "asked a question" if asked else "always on")
                 time.sleep(0.25)  # let the speaker's tail die away so we don't hear ourselves
-                self.listener.listen_now(window=max(seconds, 8.0) if asked else seconds)
+                self._mic_turn(lambda: self.listener.listen_now(window=max(seconds, 8.0) if asked else seconds))
             else:
                 log.info("follow-up: not listening (no question asked)")
         self.voice_turn = False
@@ -493,28 +563,40 @@ class Jarvis:
         self.emit("state", {"state": "idle"})
 
 
+class NoWakeWord:
+    """Stands in when the wake word can't load, so the talk key and the Talk button still work."""
+
+    def score(self, frame):
+        return 0.0
+
+    def reset(self):
+        pass
+
+
 class Api:
     """Methods callable from the dashboard (window.pywebview.api.*)."""
 
     def __init__(self, j: Jarvis):
         self._j = j
+        self._note_lock = threading.Lock()
 
     def init(self):
         j = self._j
         return {"settings": settings.public(), "secrets": secret_status(), "state": j.state, "ready": j.ready,
-                "mic": bool(j.listener and j.listener.stream), "history": j.store.recent_messages(40, "jarvis"),
+                "mic": j.mic_ready(), "history": j.store.recent_messages(40, "jarvis"),
                 "memories": j.store.memories(), "activity": j.store.activity(60),
                 "pending": list(j.brain.pending.values()), "integrations": self.integrations()}
 
     def integrations(self):
         return {
-            "microsoft": {"configured": bool(settings["ms_client_id"]), "connected": microsoft.connected()},
+            "microsoft": {"configured": bool(settings["ms_client_id"]), "connected": microsoft.connected(),
+                          "expired": microsoft.expired()},
             "outlook_classic": {"available": outlook_classic.available(), "connected": outlook_classic.connected()},
             "discord": {"token": bool(config.get_secret("discord_bot_token")), "connected": discord.connected(),
                         "channels": settings["discord_channels"]},
             "whatsapp": {"connected": settings["whatsapp_enabled"]},
             "google": {"configured": bool(settings["google_client_id"] and config.get_secret("google_client_secret")),
-                       "connected": google.connected()},
+                       "connected": google.connected(), "expired": google.expired()},
             "github": {"connected": github.connected()},
             "gemini": {"key": bool(config.get_secret("gemini_api_key"))},
             "ai": {"provider": settings["llm_provider"], "ready": providers.available()},
@@ -524,12 +606,12 @@ class Api:
             "vacuum": {"connected": vacuum.connected(), "installed": vacuum.installed(), "user": settings.get("ecovacs_user")},
             "games": {"count": len(games.installed())},
             "game_mode": {"on": self._j.game_mode},
-            "overlay": {"on": bool(self._j.overlay)},
+            "overlay": {"on": self._j.overlay_on()},
             "wake": {"model": settings.get("wake_model"), "phrase": speech.wake_phrase()},
             "ptt": {"key": settings.get("ptt_key"), "label": hotkey.label(settings.get("ptt_key"))},
             "phone": self._phone_info(),
             "phone_app": phonelink.status(),
-            "classroom": {"connected": google.connected("school")},
+            "classroom": {"connected": google.connected("school"), "expired": google.expired("school")},
             "autostart": {"on": autostart.enabled()},
             "remote": {"host": settings.get("remote_host") or "", "devices": len(self._j.store.devices())},
             "power": {"keep_awake": bool(self._j.awake and self._j.awake.active), "battery": power.battery()},
@@ -652,7 +734,14 @@ class Api:
         title = (title or "").strip()
         if not title:
             return {"ok": False, "error": "Give the task a name."}
-        tid = self._j.store.add_task(title, due=dates.parse(due_text) if due_text else None, source="you")
+        due_text = str(due_text or "").strip()
+        try:
+            due = dates.parse(due_text)
+        except ValueError:                       # 30 February
+            due = None
+        if due_text and not dates.as_date(due):
+            return {"ok": False, "error": f"I don't know the date \"{due_text[:40]}\". Try Friday, 20 Nov or 2026-11-20."}
+        tid = self._j.store.add_task(title, due=due, source="you")
         self._j.store.log("task", f"Added task: {title}")
         return {"ok": True, "id": tid, "tasks": self.tasks()}
 
@@ -703,9 +792,11 @@ class Api:
         if not text:
             return False
         store, channel = self._j.store, str(channel or "jarvis")[:40]
-        last = store.recent_messages(1, channel)
-        if not (last and last[0]["text"] == text and time.time() - last[0]["ts"] < 60):   # the same thing twice in a row
-            store.add_message("assistant", text, None, channel)
+        with self._note_lock:            # every open window posts the same notice, maybe with something else in between
+            again = any(m["text"] == storage.redact(text) and time.time() - m["ts"] < 60 for m in store.recent_messages(6, channel))
+            if not again:
+                store.add_message("assistant", text, None, channel)
+        if not again:
             self._j.emit("message", {"role": "assistant", "text": text, "sources": [], "channel": channel, "note": True})
         return True
 
@@ -811,7 +902,7 @@ class Api:
     def set_overlay(self, on):
         settings.update({"overlay_enabled": bool(on)})
         self._j.show_overlay(bool(on))
-        return bool(self._j.overlay)
+        return self._j.overlay_on()
 
     def show_dashboard(self):
         self._j.show_dashboard()
@@ -828,9 +919,8 @@ class Api:
         if j.listener:
             j.listener.wake = ww
         else:
-            j.listener = Listener(ww, j._on_utterance, j._on_wake, j.emit)
-            if settings["mic_enabled"]:
-                j.listener.start()
+            j.listener = Listener(ww, j._on_utterance, j._on_wake, j._from_listener)
+            j.sync_mic()
         j.ready["wake"] = True
         j.store.log("settings", f"Wake word set to {speech.wake_phrase()}")
         return {"ok": True, "phrase": speech.wake_phrase()}
@@ -921,7 +1011,7 @@ class Api:
         vm = psutil.virtual_memory()
         return {"name": os.environ.get("COMPUTERNAME", "Laptop"), "cpu": psutil.cpu_percent(interval=0.2), "ram": vm.percent,
                 "battery": power.battery(), "keep_awake": bool(j.awake and j.awake.active), "game_mode": j.game_mode,
-                "state": j.state, "mic": bool(j.listener and j.listener.stream),
+                "state": j.state, "mic": j.mic_ready(),
                 "uptime_h": round((time.time() - psutil.boot_time()) / 3600, 1)}
 
     def screenshot(self):
@@ -1062,11 +1152,15 @@ class Api:
 
     def quit_jarvis(self):
         """Close Jarvis completely (the engine, this window, the orb)."""
-        return self._j.quit_app(False)
+        return self._quit(False)
 
     def restart_jarvis(self):
         """Close Jarvis and start it again, reopening the dashboard if it was open."""
-        return self._j.quit_app(True)
+        return self._quit(True)
+
+    def _quit(self, restart):
+        refused = self._j.focus.active and bool(self._j.focus.session.get("strict"))
+        return {"ok": not refused, "text": self._j.quit_app(restart)}
 
     def set_autostart(self, on):
         autostart.set_enabled(bool(on))
@@ -1077,10 +1171,7 @@ class Api:
         j = self._j
         j.speaker.stop()
         j.brain.interrupt()
-        if not (j.listener and j.listener.stream):
-            return "Microphone is off."
-        j.listener.listen_now(window=6.0)
-        return "ok"
+        return "ok" if j._mic_turn(lambda: j.listener.listen_now(window=6.0)) else "Microphone is off."
 
     def stop(self):
         self._j.stop_all()
@@ -1088,10 +1179,10 @@ class Api:
     def set_mic(self, on):
         j = self._j
         settings.update({"mic_enabled": bool(on)})
-        if j.listener:
-            j.listener.start() if on else j.listener.stop()
+        j._mic_paused = j._mic_paused and not on     # switched on by hand during a game: then it listens
+        j.sync_mic()
         j.store.log("privacy", f"Microphone {'enabled' if on else 'disabled'}")
-        return bool(j.listener and j.listener.stream)
+        return j.mic_ready()
 
     def approve(self, pid, edits=None):
         return str(self._j.brain.approve(pid, edits))
@@ -1102,6 +1193,8 @@ class Api:
     def save_settings(self, values):
         values = {k: v for k, v in values.items() if k not in ("focus_passkey", "focus_session")}   # these only change through the focus methods
         settings.update(values)
+        if {"input_mode", "mic_enabled"} & set(values):
+            self._j.sync_mic()
         self._j.store.log("settings", "Updated: " + ", ".join(sorted(values)))
         return settings.public()
 
@@ -1242,7 +1335,7 @@ class Api:
         return st
 
     def dc_assistant_toggle(self, on):
-        settings.update({"discord_assistant_enabled": bool(on)})
+        settings.update({"discord_assistant_enabled": bool(on), "discord_assistant_auto": False})   # your choice, so focus mode leaves it alone
         a = self._j.dc_assistant
         if on:
             a.start()
@@ -1415,6 +1508,15 @@ def run_overlay(port, x, y, parent=None):
     webview.start(_round_window)
 
 
+def _processes(exe):
+    """The running processes of a program, by name without .exe."""
+    out = []
+    for p in psutil.process_iter(["name"]) if exe else ():
+        if os.path.splitext(p.info["name"] or "")[0].lower() == exe.lower():
+            out.append(p)
+    return out
+
+
 def _pythonw():
     w = Path(sys.executable).with_name("pythonw.exe")
     return str(w if w.exists() else sys.executable)
@@ -1430,10 +1532,16 @@ def _tailscale():
 
 def _jarvis_procs():
     """The other running Jarvis processes: [(process, kind)] with kind core, dashboard, overlay or helper."""
-    me, out = os.getpid(), []
+    me, out = {os.getpid()}, []
+    try:       # a venv's pythonw starts the real one with the same arguments and takes it along when it ends: that's me too
+        parent = psutil.Process().parent()
+        if parent and parent.cmdline()[1:] == psutil.Process().cmdline()[1:]:
+            me.add(parent.pid)
+    except psutil.Error:
+        pass
     for p in psutil.process_iter(["pid", "name", "cmdline"]):
         try:
-            if p.info["pid"] == me or not (p.info["name"] or "").lower().startswith("python"):
+            if p.info["pid"] in me or not (p.info["name"] or "").lower().startswith("python"):
                 continue
             line = " ".join(p.info["cmdline"] or [])
             if "-m jarvis" not in line:
@@ -1447,12 +1555,13 @@ def _jarvis_procs():
 
 
 def _newest_source_time():
-    """When the Jarvis code was last edited (the newest .py file, or page file of the dashboard)."""
+    """When the Jarvis code was last changed (the newest .py file, or page file of the dashboard). Files unpacked
+    from a ZIP keep an old edit date, so the time they were put here counts too."""
     newest = 0.0
-    for folder, pattern in ((ROOT / "jarvis", "*.py"), (ROOT / "jarvis" / "tools", "*.py"), (ROOT / "ui", "*.html"), (ROOT / "ui", "*.js"), (ROOT / "ui", "*.css")):
-        for f in folder.glob(pattern):
+    for folder, pattern in ((ROOT / "jarvis", "*.py"), (ROOT / "ui", "*.html"), (ROOT / "ui", "*.js"), (ROOT / "ui", "*.css")):
+        for f in folder.rglob(pattern):
             try:
-                newest = max(newest, f.stat().st_mtime)
+                newest = max(newest, f.stat().st_mtime, f.stat().st_ctime)
             except OSError:
                 pass
     return newest

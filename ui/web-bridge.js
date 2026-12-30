@@ -2,11 +2,12 @@
 // window.pywebview.api.<method>(...args) becomes POST /api/<method>; events arrive over /events.
 (() => {
   const call = async (name, args) => {
-    const r = await fetch("/api/" + name, {
+    let r;
+    try { r = await fetch("/api/" + name, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Jarvis-Token": window.JARVIS_TOKEN },
       body: JSON.stringify(args),
-    });
+    }); } catch { throw new Error("Jarvis isn't answering. He may be closed or restarting."); }
     const data = await r.json().catch(() => null);
     if (r.status === 403 && data === "bad token") {  // Jarvis was restarted: this page's code is stale
       restarted();
@@ -20,11 +21,13 @@
   window.jarvisApi = new Proxy({}, { get: (_, name) => (...args) => call(name, args) });
   window.pywebview = { api: window.jarvisApi };
 
+  let dropped = false;
   const connect = () => {
     const es = new EventSource("/events?token=" + encodeURIComponent(window.JARVIS_TOKEN));
     es.onmessage = (e) => { const m = JSON.parse(e.data); window.onJarvis && window.onJarvis(m.kind, m.data); };
+    es.onopen = () => { if (dropped) { dropped = false; window.onJarvisReconnect && window.onJarvisReconnect(); } };
     es.onerror = () => {
-      es.close();
+      es.close(); dropped = true;
       // If the server came back with a new code, reload; otherwise just reconnect.
       setTimeout(() => fetch("/api/ping", { method: "POST", headers: { "X-Jarvis-Token": window.JARVIS_TOKEN } })
         .then(async (r) => (r.status === 403 && (await r.json().catch(() => null)) === "bad token" ? restarted() : connect()))

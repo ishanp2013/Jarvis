@@ -3,7 +3,7 @@ These patterns notice it in what you say, without any AI."""
 import re
 
 _PLACES = (r"(?:the )?(?:school|mall|shops?|store|market|park|gym|class|tuition|mosque|church|temple|restaurant|cinema|movies|"
-           r"beach|office|work|airport|practice|training|(?:my )?(?:friend|cousin|uncle|aunt|grand(?:ma|pa))(?:'?s)?(?: house| place)?)\b")
+           r"beach|office|work(?! (?:on|with|out|through|together|hard|at|it|from)\b)|airport|practice|training|(?:my )?(?:friend|cousin|uncle|aunt|grand(?:ma|pa))(?:'?s)?(?: house| place)?)\b")
 _I = r"\b(?:i am|i'm|im|i'll be|we are|we're)\s+(?:(?:just|now|also|about to|gonna|going to)\s+)*"
 _LEAVING = re.compile(
     _I + r"(?:(?:going|heading|stepping|popping)\s+(?:out\b(?! of)|outside\b|to " + _PLACES + r")"

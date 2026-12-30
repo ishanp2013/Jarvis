@@ -23,7 +23,8 @@ class DiscordContactTests(unittest.TestCase):
             self.assertEqual(discord.find_contact("zoro")[0], "Zoro")
             self.assertEqual(discord.find_contact("my friend zoro")[0], "Zoro")
             self.assertEqual(discord.find_contact("big sam")[0], "Big Sam")
-            self.assertEqual(discord.find_contact("zorro")[0], "Zoro")          # a small mishearing
+            self.assertEqual(discord.find_contact("zorro"), (None, None))       # only similar: ask, never type into that chat
+            self.assertEqual(discord.similar("zorro"), ["Zoro"])
             self.assertEqual(discord.find_contact("someone else"), (None, None))
 
     def test_unspeakable_names_become_nicknames(self):
@@ -74,7 +75,7 @@ class DiscordContactTests(unittest.TestCase):
                 mock.patch.object(focus, "press", side_effect=lambda vk, ctrl=False: keys.append((vk, ctrl))), \
                 mock.patch.object(focus, "type_text", side_effect=typed.append), \
                 mock.patch("jarvis.tools.windows.find_windows", return_value=[(1, "Discord", "discord", 1)]), \
-                mock.patch("jarvis.tools.windows.switch_to"), mock.patch("time.sleep"):
+                mock.patch("jarvis.tools.windows.switch_to"), mock.patch("time.sleep"), mock.patch.object(discord, "_in_front", return_value=True):
             reply = discord.open_chat("zoro", "Hello Zoro")
         self.assertEqual(typed, ["xX_z0r0_Xx", "Hello Zoro"])
         self.assertEqual(keys, [(0x4B, True), (0x0D, False)])       # Ctrl+K, then Enter once: to pick the chat. Not after the message.

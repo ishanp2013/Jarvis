@@ -1163,7 +1163,7 @@ class AgentTests(unittest.TestCase):
                         "needs_reply": False, "reply": None, "task": None}}
         self.patches = [mock.patch.object(sources, "COLLECTORS", {"fake": (lambda: True, lambda: [dict(i) for i in self.items])}),
                         mock.patch.object(triage, "triage", fake_triage),
-                        mock.patch.object(core.ai, "agent_may_use", lambda n=1: True),
+                        mock.patch.object(core.ai, "agent_may_use", lambda n=1, agent=None: True),
                         mock.patch.object(core.google, "read_mail", lambda i: {"body": "full text"})]
         for x in self.patches:
             x.start()
@@ -1201,7 +1201,8 @@ class AgentTests(unittest.TestCase):
             return {i: {"category": "request", "importance": 3, "summary": "", "deadline": None, "needs_reply": True,
                         "reply": "ok", "task": {"title": t, "type": "other", "requirements": "", "due": None}}
                     for i, t in enumerate(["Send Sam the trip photos", "Buy milk"])}
-        with mock.patch.object(self.triage, "triage", fake_triage):
+        with mock.patch.object(self.triage, "triage", fake_triage), \
+                mock.patch.dict(settings._data, {"private_mode": False}):  # private mode keeps these from an online AI
             summary = self.agent.run()
         self.assertEqual(self.sent_to_ai, [["p1", "Mum|9:41 PM|buy milk"]])  # the GitHub notification never goes
         self.assertIn("2 personal checked for to-dos", summary)
@@ -1293,7 +1294,7 @@ class AgentTests(unittest.TestCase):
         self.assertFalse(self.sources.worth_reading({"source": "whatsapp", "text": "hi", "from_me": True}))
 
     def test_out_of_budget_waits(self):
-        with mock.patch.object(self.core.ai, "agent_may_use", lambda n=1: False):
+        with mock.patch.object(self.core.ai, "agent_may_use", lambda n=1, agent=None: False):
             summary = self.agent.run()
         self.assertEqual(self.sent_to_ai, [])
         self.assertIn("2 waiting for AI budget", summary)
@@ -1340,7 +1341,7 @@ class TriageParsingTests(unittest.TestCase):
         self.assertEqual(dates.parse("next week", today), "2026-11-16")
         self.assertEqual(dates.parse("20 Nov", today), "2026-11-20")
         self.assertEqual(dates.parse("Dec 3rd", today), "2026-12-03")
-        self.assertEqual(dates.parse("5/1", today), "2026-01-05")
+        self.assertEqual(dates.parse("5/1", today), "2027-01-05")
         self.assertIsNone(dates.parse("the sun is a star", today))
         self.assertEqual(dates.say("2026-11-13", today), "tomorrow")
         self.assertTrue(dates.say("2026-11-10", today).startswith("overdue"))
@@ -1386,7 +1387,7 @@ class TriageParsingTests(unittest.TestCase):
             self.assertFalse(ai.agent_may_use())  # 35 used: the last 15 stay for chat
             values["ai_daily_limit"] = 1000
             self.assertTrue(ai.agent_may_use())
-            ai.mark_exhausted()
+            ai.mark_exhausted("openrouter")
             self.assertFalse(ai.agent_may_use())
 
 
@@ -1423,7 +1424,7 @@ class WorkerTests(unittest.TestCase):
             mock.patch.object(worker, "output_dir", lambda: self.out),
             mock.patch.object(worker.ai, "complete", lambda system, prompt, kind="agent", max_tokens=0, agent=None:
                               json.dumps(self.replies.pop(0))),
-            mock.patch.object(worker.ai, "agent_may_use", lambda n=1: True),
+            mock.patch.object(worker.ai, "agent_may_use", lambda n=1, agent=None: True),
             mock.patch.object(worker.research, "gather", lambda topic, queries, **k: [
                 {"n": 1, "title": "Renewable energy - Wikipedia", "url": "https://en.wikipedia.org/wiki/Renewable_energy",
                  "text": "Hydropower supplies about 14% of world electricity, wind about 8% and solar about 5%."}]),
@@ -1512,7 +1513,7 @@ class WorkCommandTests(RouterBase):
 
     def test_requests(self):
         from jarvis import ai
-        with mock.patch.object(ai, "agent_may_use", lambda n=1: True):
+        with mock.patch.object(ai, "agent_may_use", lambda n=1, agent=None: True):
             self.assertIn("On it", self.ask("make a 10-slide presentation about renewable energy"))
         kind, title, req, _ = self.queued[-1]
         self.assertEqual((kind, title), ("presentation", "Renewable energy presentation"))
@@ -1520,7 +1521,7 @@ class WorkCommandTests(RouterBase):
         self.brain.store.add_task("Science presentation: the water cycle", "", "presentation", "2026-11-19")
         self.ask("prepare the presentation on the water cycle")
         self.assertEqual(self.queued[-1], ("task", "Science presentation: the water cycle", "presentation"))
-        with mock.patch.object(ai, "agent_may_use", lambda n=1: True):
+        with mock.patch.object(ai, "agent_may_use", lambda n=1, agent=None: True):
             self.ask("make study notes on photosynthesis")
         self.assertEqual(self.queued[-1][0], "notes")
 
@@ -1642,7 +1643,8 @@ class TeamTests(unittest.TestCase):
         brain, _, _ = make_brain()
         brain.request = "email Ms Rao that I'll be late"
         sent = []
-        with mock.patch.dict(TOOLS["email_compose"], fn=lambda **k: sent.append(k) or "sent"):
+        with mock.patch.dict(TOOLS["email_compose"], fn=lambda **k: sent.append(k) or "sent"), \
+                mock.patch.dict(settings._data, {"private_mode": False}):  # private mode hides the personal tools
             brain.acting = "scholar"
             out = brain._run_tool("email_compose", {"to": "a@b.c", "subject": "x", "body": "y"}, [])
             self.assertIn("belongs to herald", out["error"])

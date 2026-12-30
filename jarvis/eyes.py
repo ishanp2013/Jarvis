@@ -104,10 +104,11 @@ def parse(answer):
 def read(picture):
     """The words in a grey picture, with their places in it. [] when the reader isn't available."""
     global _proc
+    big = max(picture.shape) / MAX_SIDE
+    if big > 1:                                  # a very large screen: read it a little smaller, and put the places back afterwards
+        from .tools.screen import shrink
+        picture = shrink(picture, 1 / big)
     h, w = picture.shape
-    if h > MAX_SIDE or w > MAX_SIDE:
-        picture = picture[:MAX_SIDE, :MAX_SIDE]
-        h, w = picture.shape
     timer = None
     try:
         with _lock:
@@ -117,7 +118,8 @@ def read(picture):
             p.stdin.write(struct.pack("<ii", w, h) + picture.tobytes())
             p.stdin.flush()
             answer = p.stdout.readline().decode("utf-8", "replace")
-        return parse(answer)
+        found = parse(answer)
+        return [(text, *(round(v * big) for v in place)) for text, *place in found] if big > 1 else found
     except Exception as e:
         log.warning("couldn't read the window: %s", e)
         close()

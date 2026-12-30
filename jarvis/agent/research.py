@@ -4,20 +4,23 @@ Sources: Wikipedia (through its API), then web results ranked so encyclopaedias,
 science and well-known education sites come first. Images: Wikimedia Commons, only files under free
 licences (Creative Commons or public domain), each with the author and licence to credit on the slide."""
 import html
+import io
 import logging
 import re
+import time
 from urllib.parse import urlparse
 
 import httpx
+from PIL import Image
 
 from ..tools import web
 
 log = logging.getLogger("research")
 UA = {"User-Agent": "JarvisAssistant/1.0 (personal study assistant; https://github.com/ishanp2013/Jarvis)"}
-TRUSTED = re.compile(r"(wikipedia\.org|britannica\.com|\.gov(\.\w+)?$|\.edu(\.\w+)?$|\.ac\.\w+$|nasa\.gov|noaa\.gov|who\.int|un\.org|"
+TRUSTED = re.compile(r"(?:\.gov(\.\w+)?|\.edu(\.\w+)?|\.ac\.\w+|(?:^|\.)(?:wikipedia\.org|britannica\.com|nasa\.gov|noaa\.gov|who\.int|un\.org|"
                      r"iea\.org|irena\.org|worldbank\.org|ourworldindata\.org|nationalgeographic\.com|bbc\.co\.uk|bbc\.com|"
                      r"khanacademy\.org|nature\.com|sciencedirect\.com|smithsonianmag\.com|europa\.eu|unesco\.org|"
-                     r"energy\.gov|eia\.gov|metoffice\.gov\.uk|rsc\.org|newscientist\.com|scientificamerican\.com)$")
+                     r"energy\.gov|eia\.gov|metoffice\.gov\.uk|rsc\.org|newscientist\.com|scientificamerican\.com))$")
 AVOID = re.compile(r"(pinterest|facebook|instagram|tiktok|reddit|quora|youtube|amazon|ebay|coursehero|chegg|studocu|brainly|"
                    r"scribd|slideshare|answers\.com|grokipedia|everybodywiki|fandom|medium\.com|blogspot|wordpress\.com)")
 NOT_PHOTOS = re.compile(r"\b(diagrams?|drawings?|schematics?|maps?|plans?|sections?|cutaway|cross[- ]?section|logos?|charts?|"
@@ -74,10 +77,15 @@ def _plain(s):
 def image(query, folder, name):
     """Downloads one free-licence picture for `query` into folder. Returns {'path', 'credit'} or None."""
     try:
-        r = httpx.get("https://commons.wikimedia.org/w/api.php", headers=UA, timeout=15, params={
-            "action": "query", "generator": "search", "gsrsearch": f"filetype:bitmap {query}", "gsrnamespace": 6,
-            "gsrlimit": 15, "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size", "iiurlwidth": 1280, "format": "json"})
-        pages = sorted(r.json().get("query", {}).get("pages", {}).values(), key=lambda p: p.get("index", 99))
+        for wait in (0, 3):      # the search is sometimes "too busy" for a moment
+            time.sleep(wait)
+            r = httpx.get("https://commons.wikimedia.org/w/api.php", headers=UA, timeout=15, params={
+                "action": "query", "generator": "search", "gsrsearch": f"filetype:bitmap {query}", "gsrnamespace": 6,
+                "gsrlimit": 15, "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size", "iiurlwidth": 1280, "format": "json"})
+            found = r.json()
+            if "error" not in found:
+                break
+        pages = sorted(found.get("query", {}).get("pages", {}).values(), key=lambda p: p.get("index", 99))
     except (httpx.HTTPError, ValueError):
         return None
     for p in pages:
@@ -94,7 +102,9 @@ def image(query, folder, name):
         try:
             img = httpx.get(url, headers=UA, timeout=30, follow_redirects=True)
             img.raise_for_status()
-        except httpx.HTTPError:
+            with Image.open(io.BytesIO(img.content)) as im:
+                im.verify()      # a damaged picture would spoil the whole deck
+        except (httpx.HTTPError, httpx.InvalidURL, OSError, SyntaxError):
             continue
         ext = ".png" if info["mime"] == "image/png" else ".jpg"
         path = folder / f"{name}{ext}"

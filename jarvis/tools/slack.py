@@ -7,7 +7,7 @@ import time
 
 import httpx
 
-from . import smalltalk
+from . import net, smalltalk
 from ..config import get_secret, settings
 
 API = "https://slack.com/api/"
@@ -17,18 +17,24 @@ def connected():
     return bool(settings.get("slack_enabled") and get_secret("slack_bot_token"))
 
 
+_TOKEN = "Slack doesn't accept your bot's token any more. Paste a new one under Connections, Slack."
+_PLAIN = {"ratelimited": "Slack is asking me to slow down. Try again in a minute.", "invalid_auth": _TOKEN, "token_revoked": _TOKEN,
+          "account_inactive": _TOKEN, "token_expired": _TOKEN}
+
+
 def _call(method, http="GET", **kw):
     token = get_secret("slack_bot_token")
     if not token:
         raise RuntimeError("Slack isn't connected. Add a bot token under Connections.")
     headers = {"Authorization": f"Bearer {token}"}
-    if http == "POST":
-        r = httpx.post(API + method, headers=headers, json=kw, timeout=20)
-    else:
-        r = httpx.get(API + method, headers=headers, params=kw, timeout=20)
-    j = r.json()
+    with net.reach("Slack"):
+        if http == "POST":
+            r = httpx.post(API + method, headers=headers, json=kw, timeout=20)
+        else:
+            r = httpx.get(API + method, headers=headers, params=kw, timeout=20)
+    j = net.body(r, "Slack")
     if not j.get("ok"):
-        raise RuntimeError(f"Slack error: {j.get('error', r.status_code)}")
+        raise RuntimeError(_PLAIN.get(j.get("error"), f"Slack error: {j.get('error', r.status_code)}"))
     return j
 
 
@@ -82,11 +88,16 @@ def _user(uid):
     return _names[uid]
 
 
+def _named(text):
+    """Slack writes a mention as <@U123>; say the person's name instead."""
+    return re.sub(r"<@(\w+)(?:\|[^>]*)?>", lambda m: "@" + _user(m.group(1)), text)
+
+
 def read(channel, limit=15):
     c = _channel(channel)
     msgs = _call("conversations.history", channel=c["id"], limit=limit).get("messages", [])
     return {"channel": c["name"], "messages": [{"author": _user(m["user"]) if m.get("user") else m.get("username", "bot"),
-                                                "text": m.get("text", "")[:500]} for m in reversed(msgs)]}
+                                                "text": _named(m.get("text", ""))[:500]} for m in reversed(msgs)]}
 
 
 def post(channel, text):

@@ -32,19 +32,22 @@ class Stack:
         self.lines.put(None)
 
     def _take(self):
-        try:
-            while True:
+        while True:
+            try:
                 line = self.lines.get_nowait()
-                if line is None:
-                    self.root.after(LINGER, self.root.destroy)
-                    return
+            except queue.Empty:
+                break
+            if line is None:
+                self.root.after(LINGER, self.root.destroy)
+                return
+            try:                                     # one odd line mustn't stop the cards after it
                 data = json.loads(line)
                 if "caption" in data:
                     self._say(data["caption"])
                 else:
                     self.show(data)
-        except (queue.Empty, ValueError):
-            pass
+            except Exception as e:
+                print("card:", e, file=sys.stderr)
         self.root.after(100, self._take)
 
     def _window(self):
@@ -76,6 +79,7 @@ class Stack:
 
     def show(self, card):
         w = self._window()
+        card = {**card, "items": [i if isinstance(i, dict) else {"text": str(i)} for i in card.get("items") or [] if i]}
         c = tk.Canvas(w, width=WIDE, height=10, bg=BACK, highlightthickness=0)
         c.pack(padx=1, pady=1)
         title = c.create_text(14, 12, anchor="nw", text=str(card.get("title", ""))[:80], fill=GOLD, font=("Segoe UI", 12, "bold"), width=WIDE - 48)
@@ -84,7 +88,8 @@ class Stack:
         y = c.bbox(title)[3] + 10
         parts = []                                   # drawn hidden, then shown one at a time
         try:
-            y = getattr(self, "_" + card.get("kind", "points"), self._points)(c, y, card, parts)
+            draw = {"timeline": self._timeline, "flow": self._flow, "tiles": self._tiles, "photo": self._photo}.get(card.get("kind"), self._points)
+            y = draw(c, y, card, parts)
         except Exception as e:
             print("card:", e, file=sys.stderr)
         c.configure(height=y + 10)
@@ -101,12 +106,12 @@ class Stack:
         reveal()
         drag = {}
         c.bind("<ButtonPress-1>", lambda e: drag.update(x=e.x_root - w.winfo_x(), y=e.y_root - w.winfo_y()), add="+")
-        c.bind("<B1-Motion>", lambda e: w.geometry(f"+{e.x_root - drag['x']}+{e.y_root - drag['y']}"))
+        c.bind("<B1-Motion>", lambda e: (setattr(w, "moved", True), w.geometry(f"+{e.x_root - drag['x']}+{e.y_root - drag['y']}")))
         self.cards.append((w, y + 12))
         self._arrange()
 
     def _arrange(self):
-        self.cards = [(w, h) for w, h in self.cards if w.winfo_exists()]
+        self.cards = [(w, h) for w, h in self.cards if w.winfo_exists() and not getattr(w, "moved", False)]      # one you dragged stays there
         room = self.root.winfo_screenheight() - 220
         while len(self.cards) > 1 and sum(h + 10 for _, h in self.cards) > room:
             self.cards.pop(0)[0].destroy()

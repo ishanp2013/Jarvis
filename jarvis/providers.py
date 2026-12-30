@@ -8,8 +8,10 @@ Backups: as many as you like, in order, each with its own key and model. When on
 is rejected), Jarvis carries on with the next. The conversation lives in Jarvis's own database, so every
 model gets the same chat history and memories."""
 import contextlib
+import ipaddress
 import re
 import threading
+import urllib.parse
 
 from .config import get_secret, settings
 
@@ -134,10 +136,21 @@ def chain():
 def is_cloud():
     """True when requests leave this PC (private mode then keeps personal data away from the AI)."""
     p = current()
-    if not p or p.get("local"):
+    if not p:
         return False
+    if p.get("local"):      # Ollama runs its "-cloud" models on its own servers, and can itself be on another machine
+        return bool(re.search(r"[-:]cloud$", model(p) or "")) or not _at_home(settings.get("ollama_url") or "")
     url = base_url(p)
     return not url.startswith(("http://127.", "http://localhost", "http://[::1]"))
+
+
+def _at_home(url):
+    """Whether an address is this PC or one on the home network."""
+    host = urllib.parse.urlsplit(url if "//" in url else "//" + url).hostname or "localhost"
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return "." not in host or host.endswith((".local", ".lan", ".home", ".localhost"))
 
 
 def base_url(p):

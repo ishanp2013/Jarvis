@@ -3,6 +3,7 @@ A fine-grained token with read access to notifications, issues and pull requests
 Issues: write if you want Jarvis to open issues. The token is kept in Windows Credential Manager."""
 import httpx
 
+from . import net
 from ..config import get_secret, settings
 
 API = "https://api.github.com"
@@ -16,12 +17,19 @@ def _req(method, path, **kw):
     token = get_secret("github_token")
     if not token:
         raise RuntimeError("GitHub isn't connected. Add a personal access token under Connections.")
-    r = httpx.request(method, API + path, timeout=20, headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "JarvisAssistant"}, **kw)
+    with net.reach("GitHub"):
+        r = httpx.request(method, API + path, timeout=20, headers={
+            "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "JarvisAssistant"}, **kw)
+    j = net.body(r, "GitHub") if r.content else {}
     if r.status_code >= 400:
-        raise RuntimeError(f"GitHub error {r.status_code}: {r.json().get('message', '') if r.content else ''}")
-    return r.json() if r.content else {}
+        msg = j.get("message", "")
+        if r.status_code == 429 or "rate limit" in msg.lower():
+            raise RuntimeError("GitHub is limiting how much I can ask right now. Try again in a little while.")
+        if r.status_code == 401:
+            raise RuntimeError("GitHub doesn't accept your token any more. Paste a new one under Connections, GitHub.")
+        raise RuntimeError(f"GitHub error {r.status_code}: {msg}")
+    return j
 
 
 def whoami():
@@ -42,7 +50,7 @@ def notifications(limit=10):
 
 
 def my_repos(limit=10):
-    return [{"name": r["full_name"], "stars": r["stargazers_count"], "updated": r["pushed_at"][:10],
+    return [{"name": r["full_name"], "stars": r["stargazers_count"], "updated": (r.get("pushed_at") or "")[:10],
              "private": r["private"], "url": r["html_url"]}
             for r in _req("GET", "/user/repos", params={"sort": "pushed", "per_page": limit})]
 
@@ -60,7 +68,7 @@ def my_work(limit=10):
 def repo_info(repo):
     r = _req("GET", f"/repos/{repo}")
     return {"name": r["full_name"], "description": r.get("description") or "", "stars": r["stargazers_count"],
-            "open_issues": r["open_issues_count"], "last_push": r["pushed_at"][:10], "url": r["html_url"]}
+            "open_issues": r["open_issues_count"], "last_push": (r.get("pushed_at") or "")[:10], "url": r["html_url"]}
 
 
 def create_issue(repo, title, body=""):

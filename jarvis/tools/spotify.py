@@ -212,15 +212,23 @@ def _track_hits(query):
     """[(result title, track id)] from the first search engine that finds Spotify track pages.
     Engines are tried one at a time (the mixed default is slower) and any of them may rate-limit."""
     from ddgs import DDGS
-    for backend in ("bing", "duckduckgo", "yahoo", "brave", "mojeek"):
+    site = f"{query} site:open.spotify.com"
+    for words, backend in ((site, "yahoo"), (f"{query} spotify track", "yahoo"), (site, "duckduckgo"), (site, "brave"), (site, "mojeek")):
         try:
-            rows = DDGS().text(f"{query} site:open.spotify.com/track", max_results=10, backend=backend)
+            rows = DDGS(timeout=4).text(words, max_results=10, backend=backend)
         except Exception:
             continue
         hits = [(r.get("title", ""), m.group(1)) for r in rows if (m := TRACK_RE.search(r.get("href", "")))]
-        if hits:
+        if any(_fits(query, title) for title, _ in hits):
             return hits
     return []
+
+
+def _fits(query, title):
+    """Whether a result can be the song that was asked for: close to it as a whole, or with most of its words."""
+    words = [w for w in re.findall(r"\w+", query.lower()) if w not in ("by", "the", "a", "song")] or [query.lower()]
+    have = set(re.findall(r"\w+", re.split(r"\s+[|-]\s+Spotify", title)[0].lower()))
+    return _score(query, title) >= 0.6 or sum(w in have for w in words) / len(words) > 0.6
 
 
 def _score(query, title):
@@ -248,6 +256,9 @@ def find_track(query):
         return _found[key]
     if not (hits := _track_hits(query)):
         return None, ""
+    hits = [h for h in hits if _fits(query, h[0])]
+    if not hits:      # better a Spotify search than the wrong song
+        return None, ""
     title, track = max(hits, key=lambda h: _score(query, h[0]))
     _found[key] = track, title.partition(" | ")[0]
     return _found[key]
@@ -262,7 +273,7 @@ _NOT_SONGS = {"pause", "music", "it", "again", "the music", "something", "next",
 
 def parse(text):
     """('any'|'liked'|'song', query) for a play request, or None. Text is lowercase without the wake phrase."""
-    t = text.strip().rstrip(".!?")
+    t = re.sub(r"[, ]+please$", "", text.strip().rstrip(".!?"))
     if re.search(r"\b(youtube|video)\b", t):
         return None
     # "play 2048 on chrome", "play the game minesweeper in the browser": a game or a site, not a song
@@ -274,7 +285,7 @@ def parse(text):
     if _LIKED.match(t):
         return "liked", ""
     if (m := _SONG.match(t)) and m.group(1) not in _NOT_SONGS:
-        return "song", m.group(1)
+        return "song", re.sub(r"^(?:something|anything|some|some songs|some music|songs|music|a song) by (?=\S)", "", m.group(1))
     return None
 
 

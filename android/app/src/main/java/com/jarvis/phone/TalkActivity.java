@@ -55,6 +55,7 @@ public class TalkActivity extends Activity {
     private LinearLayout page;
     private ScreenView screen;               // the laptop's screen, while it's open in this call
     private long offset, seen;
+    private boolean signedOut;               // signing in failed: Talk tries again
     private boolean listening, waiting, playing, unlocking, visible;
     private final HashSet<String> handled = new HashSet<>();      // answers already taken in, by their id
     private boolean fresh;                   // the listener was just opened again, so what it brings now had been missed
@@ -140,8 +141,16 @@ public class TalkActivity extends Activity {
             return;
         }
         status.setText("Connecting…");
-        Link.signIn(this, () -> { if (!isDestroyed()) connect(); });
+        signIn();
         if (locked()) unlock(null);
+    }
+
+    private void signIn() {
+        Link.signIn(this, () -> { if (!isDestroyed()) connect(); }, () -> {
+            if (isDestroyed()) return;
+            signedOut = true;
+            status.setText("Couldn't sign in. Check the internet, then tap Talk to try again.");
+        });
     }
 
     // ---------- on a locked phone he can be heard, but only you can talk to him or see the laptop
@@ -239,6 +248,12 @@ public class TalkActivity extends Activity {
     }
 
     private void listen() {
+        if (signedOut) {
+            signedOut = false;
+            status.setText("Connecting…");
+            signIn();
+            return;
+        }
         if (root == null || listening) return;
         if (locked()) {
             unlock(null);
@@ -420,6 +435,7 @@ public class TalkActivity extends Activity {
         if (root != null && replies != null) {
             root.child("down").removeEventListener(replies);
             root.child("status/seen").removeEventListener(seenListener);
+            root.getDatabase().getReference(".info/serverTimeOffset").removeEventListener(offsetListener);
         }
         if (ears != null) ears.destroy();
         stopPlaying();

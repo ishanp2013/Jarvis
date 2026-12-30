@@ -12,6 +12,8 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Emu, Inches, Pt
 
+from . import plain, texts
+
 NAVY, AMBER, INK, MUTED, PAPER, WHITE = (RGBColor(0x1B, 0x2A, 0x41), RGBColor(0xF2, 0xA5, 0x41), RGBColor(0x1E, 0x23, 0x2B),
                                          RGBColor(0x6B, 0x72, 0x80), RGBColor(0xF7, 0xF7, 0xF2), RGBColor(0xFF, 0xFF, 0xFF))
 FONT = "Segoe UI"
@@ -34,6 +36,8 @@ def _box(slide, x, y, w, h, text="", size=20, color=INK, bold=False, align=PP_AL
     tf.margin_left = tf.margin_right = Inches(0.05)
     p = tf.paragraphs[0]
     p.alignment = align
+    if not (text := plain(text)):
+        return tf      # an empty run here would leave a blank line above the bullets
     r = p.add_run()
     r.text = text
     r.font.size, r.font.bold, r.font.name = Pt(size), bold, FONT
@@ -48,7 +52,7 @@ def _bullets(tf, items, size, color=INK):
         first = False
         p.space_after = Pt(size * 0.45)
         r = p.add_run()
-        r.text = "•  " + str(item).strip()
+        r.text = "•  " + plain(item)
         r.font.size, r.font.name = Pt(size), FONT
         r.font.color.rgb = color
 
@@ -90,7 +94,7 @@ def _picture(slide, path, x, y, w, h):
 
 def _notes(slide, text):
     if text:
-        slide.notes_slide.notes_text_frame.text = str(text)
+        slide.notes_slide.notes_text_frame.text = plain(text)
 
 
 def build(deck, path, images=None):
@@ -119,8 +123,8 @@ def build(deck, path, images=None):
         s = prs.slides.add_slide(blank)
         n = len(prs.slides)
         layout = sl.get("layout", "bullets")
-        title = sl.get("title", "")
-        bullets = [b for b in sl.get("bullets", []) if str(b).strip()][:7]
+        title = plain(sl.get("title"))
+        bullets = texts(sl.get("bullets"))[:7]
         img = images.get(i)
         if layout == "statement":
             _bg(s, NAVY)
@@ -131,7 +135,7 @@ def build(deck, path, images=None):
         elif layout == "two_column":
             _header(s, title, n)
             for col, x in (("left", Inches(0.7)), ("right", Inches(6.9))):
-                items = [b for b in sl.get(col, []) if str(b).strip()][:6]
+                items = texts(sl.get(col))[:6]
                 size = _fit(items, 20, 5.6)
                 _box(s, x, Inches(1.8), Inches(5.7), Inches(0.6), sl.get(f"{col}_title", ""), 22, NAVY, True)
                 _bullets(_box(s, x, Inches(2.5), Inches(5.7), Inches(4.3), "", size), items, size)
@@ -139,9 +143,9 @@ def build(deck, path, images=None):
             _header(s, title, n)
             c = sl["chart"]
             data = CategoryChartData()
-            data.categories = [str(x) for x in c["categories"]]
+            data.categories = [plain(x) for x in c["categories"]]
             for ser in c["series"]:
-                data.add_series(str(ser.get("name", "")), [float(v) for v in ser["values"]])
+                data.add_series(plain(ser.get("name")), [float(v) for v in ser["values"]])
             kind = CHARTS.get(c.get("type", "bar"), XL_CHART_TYPE.COLUMN_CLUSTERED)
             text_w = Inches(4.2) if bullets else 0
             gf = s.shapes.add_chart(kind, Inches(0.7) + text_w, Inches(1.8), Inches(12.0) - text_w, Inches(4.9), data)
@@ -158,7 +162,7 @@ def build(deck, path, images=None):
                 size = _fit(bullets, 18, 3.9)
                 _bullets(_box(s, Inches(0.7), Inches(1.9), Inches(4.0), Inches(4.8), "", size), bullets, size)
             if c.get("source"):
-                _box(s, Inches(0.7), Inches(6.85), Inches(11), Inches(0.4), "Source: " + str(c["source"])[:150], 10, MUTED)
+                _box(s, Inches(0.7), Inches(6.85), Inches(11), Inches(0.4), "Source: " + plain(c["source"])[:150], 10, MUTED)
         elif img:
             _header(s, title, n)
             size = _fit(bullets, 26 if len(bullets) <= 4 else 22, 6.0)

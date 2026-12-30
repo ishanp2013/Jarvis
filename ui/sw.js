@@ -1,6 +1,6 @@
 // Keeps the phone app's own files on the phone, so it still opens (and says "laptop offline")
 // when the laptop is asleep. Jarvis's answers and data are never cached.
-const CACHE = "jarvis-shell-v5";
+const CACHE = "jarvis-shell-v6";
 const SHELL = ["/m", "/mobile.css", "/mobile.js", "/orb.js", "/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (e) => {
@@ -19,6 +19,7 @@ self.addEventListener("fetch", (e) => {
   if (!SHELL.includes(key)) return;
   // network first (so updates arrive), the saved copy when the laptop can't be reached
   e.respondWith(fetch(e.request).then((r) => {
+    if (r.status >= 502) return caches.match(key).then((saved) => saved || r);   // the laptop is on but Jarvis is closed
     if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(key, copy)); }
     return r;
   }).catch(() => caches.match(key)));

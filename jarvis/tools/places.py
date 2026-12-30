@@ -4,9 +4,11 @@ Web search can't tell you a place's rating or read its reviews (Google Maps and 
 reliable route. Add a key under Connections, Places (Google Cloud, "Places API (New)"; there's a free monthly allowance)."""
 import logging
 import math
+import re
 
 import httpx
 
+from . import net
 from ..config import get_secret, settings
 
 log = logging.getLogger("places")
@@ -14,6 +16,10 @@ URL = "https://places.googleapis.com/v1/places:searchText"
 FIELDS = ("places.displayName,places.rating,places.userRatingCount,places.formattedAddress,places.priceLevel,places.googleMapsUri,"
           "places.currentOpeningHours.openNow,places.reviews")
 PRICE = {"PRICE_LEVEL_INEXPENSIVE": "$", "PRICE_LEVEL_MODERATE": "$$", "PRICE_LEVEL_EXPENSIVE": "$$$", "PRICE_LEVEL_VERY_EXPENSIVE": "$$$$"}
+
+
+_HERE = re.compile(r"(?:near |around |close to )?(?:me|here|us|home|my (?:home|house|place|area|city|town)|by|nearby)", re.I)
+_NEAR_ME = re.compile(r"\s*\b(?:nearby|(?:near|around|close to) (?:me|here|us|by|my (?:home|house|place|area)))\b", re.I)
 
 
 def available():
@@ -46,14 +52,15 @@ def search(query, near=None, min_rating=4.0, limit=5):
     if not key:
         raise RuntimeError("Places search needs a Google Places key: add it under Connections, Places. Until then I can only search the web, "
                            "which can't show star ratings.")
+    if _HERE.fullmatch((near or "").strip()):      # "ramen near me": that's the home city, not a place called "me"
+        near = ""
+    query = _NEAR_ME.sub("", query).strip() or query
     place = (near or settings.get("weather_place") or "").strip()
     if not place:
         raise RuntimeError("Tell me which city to look in, or set your home city in Settings.")
-    body = {"textQuery": f"{query} in {place}", "pageSize": 20, "minRating": max(0.0, min(5.0, float(min_rating)))}
-    try:
+    body = {"textQuery": f"{query} in {place}", "pageSize": 20, "minRating": math.floor(max(0.0, min(5.0, float(min_rating))) * 2) / 2}      # Google rounds up to a half; rank() is exact
+    with net.reach("Google Places"):
         r = httpx.post(URL, json=body, timeout=20, headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": FIELDS})
-    except httpx.HTTPError as e:
-        raise RuntimeError(f"I couldn't reach Google Places: {e}") from e
     if r.status_code in (400, 403):
         msg = ""
         try:
@@ -61,6 +68,9 @@ def search(query, near=None, min_rating=4.0, limit=5):
         except ValueError:
             pass
         raise RuntimeError(f"Google Places refused the request ({r.status_code}): {msg[:160] or 'check the key and that Places API (New) is enabled'}")
-    r.raise_for_status()
-    found = [shape(p) for p in (r.json().get("places") or [])]
+    if r.status_code == 429:
+        raise RuntimeError("You've used up what Google Places allows for now. Try again later.")
+    if r.status_code >= 400:
+        raise RuntimeError(f"Google Places isn't working properly right now (error {r.status_code}). Try again later.")
+    found = [shape(p) for p in (net.body(r, "Google Places").get("places") or [])]
     return rank(found, min_rating, limit)

@@ -35,16 +35,16 @@ def _due(w):
     d = w.get("dueDate")
     if not d:
         return None
-    t = w.get("dueTime") or {}
-    if t:  # Classroom gives due times in UTC
-        when = dt.datetime(d["year"], d["month"], d["day"], t.get("hours", 23), t.get("minutes", 59), tzinfo=dt.timezone.utc)
+    t = w.get("dueTime")
+    if t is not None:  # Classroom gives due times in UTC, and leaves out hours or minutes that are 0
+        when = dt.datetime(d["year"], d["month"], d["day"], t.get("hours", 0), t.get("minutes", 0), tzinfo=dt.timezone.utc)
         return when.astimezone().strftime("%Y-%m-%dT%H:%M")
     return f"{d['year']:04d}-{d['month']:02d}-{d['day']:02d}"
 
 
 def recent(per_course=8):
     """New-ish classwork and announcements across active classes, newest first."""
-    out = []
+    out, read, problem = [], 0, None
     for c in courses():
         try:
             for w in _get(f"/courses/{c['id']}/courseWork", orderBy="updateTime desc", pageSize=per_course).get("courseWork", []):
@@ -55,7 +55,10 @@ def recent(per_course=8):
                 out.append({"kind": "announcement", "id": f"an-{a['id']}", "course": c["name"], "title": "",
                             "text": a.get("text", "")[:3000], "due": None, "url": a.get("alternateLink", ""),
                             "updated": a.get("updateTime", "")})
-        except RuntimeError:
-            continue  # one class we can't read shouldn't stop the rest
+            read += 1
+        except RuntimeError as e:
+            problem = e  # one class we can't read shouldn't stop the rest
+    if problem and not read:
+        raise problem
     out.sort(key=lambda x: x["updated"], reverse=True)
     return out

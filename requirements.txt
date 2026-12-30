@@ -21,6 +21,7 @@ charset_normalizer>=3
 anthropic>=2.8
 segno>=1.6
 python-pptx>=1.0
+Pillow>=10.0
 python-docx>=1.1
 openpyxl>=3.1
 pypdf>=5

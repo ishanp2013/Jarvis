@@ -40,7 +40,21 @@ def plan(request, screen_text="", complete=None):
     complete = complete or (lambda s, p: ai.complete(s, p, kind="chat", max_tokens=2500, schema=SCHEMA))
     prompt = request + (f"\n\nWhat is on their screen:\n{screen_text[:4000]}" if screen_text else "")
     got = ai.parse_json(complete(SYSTEM, prompt))
-    return got if isinstance(got, dict) and got.get("steps") else None
+    if not isinstance(got, dict) or not isinstance(got.get("steps"), list):
+        return None
+    got["steps"] = [s for s in got["steps"] if isinstance(s, dict) and (s.get("say") or s.get("items"))]
+    return got if got["steps"] else None
+
+
+_SMALL = set("""click press open choose select tap go the a an on in to of and then at for your this that button icon menu tab here now next it
+is with top bottom left right corner side bar box""".split())
+
+
+def fits(say, name):
+    """Whether an instruction ("Click File") is about this item: a ring round something unrelated is worse than none."""
+    words = lambda s: {w for w in re.findall(r"\w+", str(s or "").lower()) if w not in _SMALL}
+    want, have = words(say), words(name)
+    return not want or bool(want & have) or any(len(a) > 3 and len(b) > 3 and (a.startswith(b) or b.startswith(a)) for a in want for b in have)
 
 
 def fetch_photo(name, folder=None, get=None):
@@ -105,7 +119,7 @@ def present(steps, window, speak, speaking, should_stop, photo=fetch_photo, ring
             if should_stop():
                 return False
             say = str(step.get("say") or "").strip()
-            card = step.get("card") or {"kind": step.get("kind"), "title": step.get("heading"), "items": step.get("items") or []}
+            card = step.get("card") or {"kind": step.get("kind") or "points", "title": step.get("heading") or "", "items": step.get("items") or []}
             picture = str(step.get("photo") or "").strip()
             got = photo(picture) if picture and picture.lower() not in shown_photos and len(shown_photos) < 2 else None
             window.send({"caption": say})

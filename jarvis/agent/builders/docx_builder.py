@@ -3,6 +3,8 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt, RGBColor
 
+from . import plain, rows, texts
+
 NAVY, MUTED = RGBColor(0x1B, 0x2A, 0x41), RGBColor(0x6B, 0x72, 0x80)
 
 
@@ -16,29 +18,28 @@ def build(doc, path, images=None):
     for name, size in (("Title", 26), ("Heading 1", 16), ("Heading 2", 13)):
         d.styles[name].font.color.rgb = NAVY
         d.styles[name].font.size = Pt(size)
-    d.add_heading(doc.get("title", "Document"), 0)
-    if doc.get("subtitle"):
-        p = d.add_paragraph(doc["subtitle"])
+    d.add_heading(plain(doc.get("title")) or "Document", 0)
+    if subtitle := plain(doc.get("subtitle")):
+        p = d.add_paragraph(subtitle)
         p.runs[0].italic = True
         p.runs[0].font.color.rgb = MUTED
     for i, sec in enumerate(doc.get("sections", [])):
-        if sec.get("heading"):
-            d.add_heading(sec["heading"], 1)
-        for para in sec.get("paragraphs", []):
-            if str(para).strip():
-                d.add_paragraph(str(para).strip())
-        for b in sec.get("bullets", []):
-            if str(b).strip():
-                d.add_paragraph(str(b).strip(), style="List Bullet")
-        t = sec.get("table")
-        if t and t.get("columns") and t.get("rows"):
-            table = d.add_table(rows=1, cols=len(t["columns"]))
+        if heading := plain(sec.get("heading")):
+            d.add_heading(heading, 1)
+        for para in texts(sec.get("paragraphs")):
+            d.add_paragraph(para)
+        for b in texts(sec.get("bullets")):
+            d.add_paragraph(b, style="List Bullet")
+        t = sec.get("table") if isinstance(sec.get("table"), dict) else {}
+        columns = t.get("columns") if isinstance(t.get("columns"), list) else []
+        if columns and (body := rows(t.get("rows"), columns)):
+            table = d.add_table(rows=1, cols=len(columns))
             table.style = "Light Grid Accent 1"
-            for c, name in enumerate(t["columns"]):
-                table.rows[0].cells[c].text = str(name)
-            for row in t["rows"][:40]:
+            for c, name in enumerate(columns):
+                table.rows[0].cells[c].text = plain(name)
+            for row in body[:40]:
                 cells = table.add_row().cells
-                for c, v in enumerate(row[:len(t["columns"])]):
+                for c, v in enumerate(row[:len(columns)]):
                     cells[c].text = str(v)
         if img := images.get(i):
             d.add_picture(img["path"], width=Pt(380))
@@ -49,12 +50,13 @@ def build(doc, path, images=None):
     if doc.get("sources"):
         d.add_heading("Sources", 1)
         for s in doc["sources"]:
-            d.add_paragraph(f"{s.get('title', '')}: {s.get('url', '')}", style="List Number")
+            d.add_paragraph(plain(f"{s.get('title', '')}: {s.get('url', '')}"), style="List Number")
     d.save(path)
     return len(doc.get("sections", []))
 
 
 def check(path):
     d = Document(path)
-    words = sum(len(p.text.split()) for p in d.paragraphs)
+    words = sum(len(p.text.split()) for p in d.paragraphs) + sum(
+        len(c.text.split()) for t in d.tables for r in t.rows for c in r.cells)
     return {"paragraphs": len(d.paragraphs), "words": words, "headings": sum(p.style.name.startswith("Heading") for p in d.paragraphs)}

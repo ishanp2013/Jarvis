@@ -4,11 +4,11 @@ The bot can read only the server channels it has been invited to and given acces
 read your personal DMs. Using your own user token (a "self-bot") breaks Discord's terms, so this
 module only ever uses a bot token.
 """
-import difflib
 import re
 
 import httpx
 
+from . import net
 from ..config import get_secret, settings
 
 API = "https://discord.com/api/v10"
@@ -22,10 +22,20 @@ def _headers():
 
 
 def _get(path, **params):
-    r = httpx.get(API + path, headers=_headers(), params=params, timeout=15)
+    with net.reach("Discord"):
+        r = httpx.get(API + path, headers=_headers(), params=params, timeout=15)
+    return _checked(r)
+
+
+def _checked(r):
+    j = net.body(r, "Discord")
+    if r.status_code == 401:
+        raise RuntimeError("Discord doesn't accept your bot's token any more. Paste a new one under Connections, Discord.")
+    if r.status_code == 429:
+        raise RuntimeError("Discord is asking me to slow down. Try again in a minute.")
     if r.status_code >= 400:
-        raise RuntimeError(f"Discord error {r.status_code}: {r.json().get('message', r.text[:100])}")
-    return r.json()
+        raise RuntimeError(f"Discord error {r.status_code}: {j.get('message', '')}")
+    return j
 
 
 def connected():
@@ -79,25 +89,37 @@ def contacts():
 
 
 def _norm(s):
-    return re.sub(r"[\s_.\-]+", "", str(s or "").lower())
+    """Capitals, spaces and a leading @ don't matter; dots, dashes and underscores do (sam.k, sam_k and samk are three people)."""
+    return "_".join(str(s or "").strip().lstrip("@").lower().split())
 
 
 def contact_nick(author):
-    """The saved nickname of a Discord author ({id, username, global_name}), matched by user ID or by name, else None."""
-    for nick, c in contacts().items():
-        if (c.get("id") and str(c["id"]) == str(author.get("id"))) or (c.get("name") and _norm(c["name"]) in
-                                                                      (_norm(author.get("username")), _norm(author.get("global_name")))):
+    """The saved nickname of a Discord author ({id, username, global_name}), else None. Anyone can copy a display name, so once a
+    friend's user ID is saved only the ID counts; until then their username, or else their display name."""
+    book, uid = contacts(), str(author.get("id") or "")
+    for nick, c in book.items():
+        if c.get("id") and str(c["id"]) == uid:
             return nick
+    for field in ("username", "global_name"):
+        shown = _norm(author.get(field))
+        for nick, c in book.items():
+            if shown and not c.get("id") and _norm(c.get("name")) == shown:
+                return nick
     return None
+
+
+def sure_who(author):
+    """False when only the display name says who this is, and that can be copied."""
+    nick = contact_nick(author)
+    c = contacts()[nick] if nick else {}
+    return bool(nick and (c.get("id") or _norm(c.get("name")) == _norm(author.get("username"))))
 
 
 def learn_id(author):
     """When a saved friend talks to the bot, remember their user ID (needed to message them first, e.g. 'I'm in study mode')."""
     nick = contact_nick(author)
-    if not nick or not author.get("id"):
-        return False
     book = contacts()
-    if str(book[nick].get("id") or "") == str(author["id"]):
+    if not sure_who(author) or not author.get("id") or book[nick].get("id"):      # a saved ID is never replaced
         return False
     book[nick]["id"] = str(author["id"])
     settings.update({"discord_contacts": book})
@@ -116,14 +138,19 @@ def nickname_for(author):
 
 
 def find_contact(text):
-    """(nickname, contact) for something you said ('zoro', 'my friend zoro'), else (None, None)."""
+    """(nickname, contact) for something you said ('zoro', 'my friend zoro'), else (None, None). Only a clear match counts."""
     book = contacts()
-    key = re.sub(r"^(?:my )?(?:friend |bro |mate )?", "", str(text or "").lower().strip())
-    lowered = {k.lower(): k for k in book}
-    if key in lowered:
-        return lowered[key], book[lowered[key]]
-    close = difflib.get_close_matches(key, list(lowered), n=1, cutoff=0.75)
-    return (lowered[close[0]], book[lowered[close[0]]]) if close else (None, None)
+    nick = net.match(_said(text), book)[0]
+    return (nick, book[nick]) if nick else (None, None)
+
+
+def _said(text):
+    return re.sub(r"^(?:my )?(?:friend |bro |mate )?", "", str(text or "").lower().strip())
+
+
+def similar(text):
+    """Saved nicknames you may have meant when find_contact isn't sure."""
+    return net.match(_said(text), contacts())[1]
 
 
 def _clean_note(note):
@@ -173,30 +200,60 @@ def remove_contact(nick):
     return book
 
 
+def _windows():
+    """Windows of the Discord app itself, not a browser tab with "Discord" in its title."""
+    from . import windows as win
+    return [w for w in win.find_windows("discord") if str(w[2]).lower().startswith("discord")]
+
+
+def _in_front():
+    """True while the Discord app is the window that gets the keystrokes."""
+    import psutil
+    import win32gui
+    import win32process
+    try:
+        pid = win32process.GetWindowThreadProcessId(win32gui.GetForegroundWindow())[1]
+        return psutil.Process(pid).name().lower().startswith("discord")
+    except (psutil.Error, win32gui.error, ValueError):
+        return False
+
+
 def open_chat(nick, draft=None):
     """Open your chat with a saved friend in the Discord app (its quick switcher, Ctrl+K) and, if given, type a message into the box
     WITHOUT sending it: you read it and press Enter. Discord decides who the top search result is, so check the name at the top."""
     import time
     from . import windows as win
     from .. import focus
-    nick, c = find_contact(nick)
+    said = nick
+    nick, c = find_contact(said)
     if not c:
-        return None
-    hits = win.find_windows("discord")
-    if hits:
+        maybe = similar(said)
+        return f"I don't have {said} in your Discord friends. {net.did_you_mean(maybe)}" if maybe else None
+    if _windows():
         win.switch_to("discord")
     else:
         win.open_app("discord")
-        time.sleep(5)
+        for _ in range(20):
+            time.sleep(0.5)
+            if _windows():
+                break
+        time.sleep(3)
     time.sleep(0.8)
+    lost = f"Discord isn't the window in front, so I stopped typing. Open your chat with {nick} and ask me again."
+    if not _in_front():
+        return lost
     focus.press(0x4B, ctrl=True)           # Ctrl+K: Discord's quick switcher
     time.sleep(0.6)
     focus.type_text(c["name"])
     time.sleep(1.2)
+    if not _in_front():
+        return lost
     focus.press(0x0D)                      # Enter: the top result
     if draft:
         time.sleep(1.0)
-        focus.type_text(draft)
+        if not _in_front():
+            return lost
+        focus.type_text(" ".join(draft.split()))      # on one line: a line break could send half of it
         return f"I typed your message to {nick} in Discord. Check the name at the top, then press Enter to send it."
     return f"Opened your chat with {nick} in Discord."
 
@@ -207,7 +264,7 @@ def selected_channels():
 
 def send(name_or_id, text):
     c = _channel(name_or_id)
-    r = httpx.post(f"{API}/channels/{c['id']}/messages", headers=_headers(), json={"content": text[:2000]}, timeout=15)
-    if r.status_code >= 400:
-        raise RuntimeError(f"Discord error {r.status_code}: {r.json().get('message', '')}")
+    with net.reach("Discord"):
+        r = httpx.post(f"{API}/channels/{c['id']}/messages", headers=_headers(), json={"content": text[:2000]}, timeout=15)
+    _checked(r)
     return f"Posted in #{c['name']}."

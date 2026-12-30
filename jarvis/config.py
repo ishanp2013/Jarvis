@@ -1,8 +1,11 @@
 """Settings (plain JSON) and secrets (Windows Credential Manager via keyring)."""
 import json
+import logging
+import math
 import os
 import re
 import threading
+import time
 from pathlib import Path
 
 import keyring
@@ -11,6 +14,8 @@ APP_NAME = "JarvisAssistant"
 HOME = Path(os.environ.get("LOCALAPPDATA", Path.home())) / APP_NAME
 HOME.mkdir(parents=True, exist_ok=True)
 SETTINGS_FILE = HOME / "settings.json"
+LAST_GOOD = HOME / "settings.last-good.json"
+log = logging.getLogger("config")
 
 SECRET_KEYS = ("gemini_api_key", "anthropic_api_key", "openai_api_key", "openrouter_api_key", "bazaarlink_api_key", "orcarouter_api_key", "groq_api_key",
                "mistral_api_key", "deepseek_api_key", "xai_api_key", "custom_api_key",
@@ -27,6 +32,8 @@ DEFAULTS = {
     "focus_strict": True,            # to use a blocked thing you must give a reason; to end early you need the passkey or the puzzle
     "focus_passkey": "",             # salted hash, never the passkey itself
     "focus_pause_notifications": True,
+    "focus_toasts_off": False,         # focus mode has switched Windows notifications off, so it must switch them on again
+    "focus_app_toasts_off": [],        # the apps whose notifications focus mode switched off, to switch on again
     "focus_block_apps": ["Instagram", "CapCut"],
     "focus_block_sites": ["veck.io", "youtube.com"],
     "focus_allow_apps": [],
@@ -100,6 +107,7 @@ DEFAULTS = {
     "ai_daily_limit": 50,            # your AI plan's daily request limit (OpenRouter free: about 50)
     "ai_chat_reserve": 15,           # requests always kept for your own chat
     "agent_last_run": 0,
+    "agent_told": {},                # problems only you can fix (an expired sign-in), so each is announced once
     "agent_auto_prepare": True,      # prepare drafts of new assignments (presentations, documents, notes) by itself
     "agent_output_dir": "",          # where prepared work is saved; empty = Documents\School Projects
     "classroom_enabled": False,
@@ -111,6 +119,7 @@ DEFAULTS = {
     "agent_herald_on": True, "agent_herald_budget": 3,
     "agent_operator_on": True, "agent_operator_budget": 2,
     "agent_scout_on": True, "agent_scout_budget": 5,
+    "agent_builder_on": True, "agent_builder_budget": 2,
     # welcome-back briefing
     "briefing_enabled": True,        # brief me when I come back to the laptop
     "briefing_away_min": 30,         # how long away counts as "away"
@@ -120,6 +129,7 @@ DEFAULTS = {
     # background core and remote access
     "port": 8765,                    # local server for the dashboard, the orb and the phone
     "phone_screen": True,            # the Jarvis app on your phone may show this screen live
+    "phone_device": "",              # the KDE Connect phone to use when several are paired: its name or id; empty = whichever is reachable
     "user_out": False,               # you are out: ring the Jarvis app on your phone when something comes up
     "keep_awake_on_ac": True,        # stop idle sleep while plugged in, so background work and the phone keep working
     "remote_host": "",               # this laptop's Tailscale name, e.g. laptop.tail1234.ts.net (filled in automatically)
@@ -159,6 +169,7 @@ DEFAULTS = {
     "slack_enabled": False,
     "telegram_enabled": False,
     "telegram_chats": {},            # chats that have messaged the bot: {"Sam": 12345}
+    "telegram_unread": [],           # Telegram messages you haven't had read out yet
     "home_enabled": False,
     "home_url": "",                  # e.g. http://homeassistant.local:8123
     "builder_account_confirmed": False,  # the user says the signed-in Claude Code account is theirs to use (tools/builder.py)
@@ -172,19 +183,83 @@ DEFAULTS = {
 }
 
 
+def usable(key, value):
+    """False for a number setting given nothing or not a number (an emptied box): whatever reads it would break."""
+    default = DEFAULTS.get(key)
+    if isinstance(default, bool) or not isinstance(default, (int, float)):
+        return True
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError):
+        return False
+
+
 class Settings:
     def __init__(self):
         self._lock = threading.Lock()
         self._data = dict(DEFAULTS)
+        self._disk, self._stamp = {}, None   # what the file held when it was last read or written, to notice edits by hand
+        self.problem = ""                    # what to tell the user when the file couldn't be read
+        self._unread = False                 # True while the file holds something that couldn't be read or copied
         if SETTINGS_FILE.exists():
-            try:
-                self._data.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
-            except (OSError, ValueError):
-                pass
+            saved = self._read()
+            if saved is None and LAST_GOOD.exists():
+                saved = self._read(LAST_GOOD)
+                if saved is not None:
+                    self.problem += " I'm using your settings from the last time they worked."
+            elif saved is not None:
+                try:
+                    LAST_GOOD.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+                except OSError as e:
+                    log.warning("couldn't keep a spare copy of the settings: %s", e)
+            self._data.update({k: v for k, v in (saved or {}).items() if usable(k, v)})
+            self._disk = json.loads(json.dumps(saved or {}))
         if not self._data.get("chrome_is_default"):      # Jarvis used to start out with Opera GX
             if str(self._data.get("browser_path", "")).lower().endswith("opera.exe"):
                 self._data["browser_path"] = ""
             self._data["chrome_is_default"] = True
+
+    def _read(self, path=None):
+        """The settings in the file, or None if it can't be read. An unreadable file is copied first, never just replaced."""
+        path = path or SETTINGS_FILE
+        try:
+            self._stamp = SETTINGS_FILE.stat().st_mtime_ns
+        except OSError:
+            pass
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))   # Notepad may add a BOM
+            if isinstance(data, dict):
+                return data
+            why = "it isn't a list of settings"
+        except (OSError, ValueError) as e:
+            why = str(e)
+        if path != SETTINGS_FILE:
+            return None
+        log.error("the settings file can't be read: %s", why)
+        self.problem = f"I couldn't read your settings file ({why[:120]})."
+        self._unread = not self._keep_copy()
+        return None
+
+    def _keep_copy(self):
+        copy = SETTINGS_FILE.with_name(f"settings.broken-{time.strftime('%Y%m%d-%H%M%S')}.json")
+        try:
+            copy.write_bytes(SETTINGS_FILE.read_bytes())
+        except OSError as e:
+            log.error("couldn't copy the settings file: %s", e)
+            return False
+        self.problem += f" I kept a copy of it as {copy.name}."
+        return True
+
+    def _take_edits(self):
+        """Someone may have edited the file while Jarvis runs: keep what they changed instead of writing over it."""
+        try:
+            if SETTINGS_FILE.stat().st_mtime_ns == self._stamp:
+                return
+        except OSError:
+            return
+        for k, v in (self._read() or {}).items():
+            if k in DEFAULTS and not k.startswith(("focus_passkey", "focus_session")) and v != self._disk.get(k, DEFAULTS[k]) and usable(k, v):
+                self._data[k] = v
 
     def get(self, key, default=None):
         return self._data.get(key, DEFAULTS.get(key, default))
@@ -194,12 +269,18 @@ class Settings:
 
     def update(self, values: dict):
         with self._lock:
+            self._take_edits()
             for k, v in values.items():
-                if k in DEFAULTS:
+                if k in DEFAULTS and usable(k, v):
                     self._data[k] = v
+            if self._unread and not self._keep_copy():
+                return            # the file still can't be read or copied: leave it alone
+            self._unread = False
+            text = json.dumps(self._data, indent=2)
             tmp = SETTINGS_FILE.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._data, indent=2), encoding="utf-8")
+            tmp.write_text(text, encoding="utf-8")
             tmp.replace(SETTINGS_FILE)
+            self._disk, self._stamp = json.loads(text), SETTINGS_FILE.stat().st_mtime_ns
 
     def public(self):
         d = dict(self._data)

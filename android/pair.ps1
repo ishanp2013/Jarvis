@@ -3,15 +3,26 @@
 #   pair.ps1 put <file>      copies <file> into the app's folder
 param([string]$Action, [string]$Path)
 $shell = New-Object -ComObject Shell.Application
-$folder = $shell.Namespace(17).Items() | Where-Object { -not $_.IsFileSystem } | Select-Object -First 1
-if (-not $folder) { Write-Output "No phone found. Plug it in, unlock it and choose File transfer."; exit 1 }
-foreach ($part in "Internal shared storage", "Android", "data", "com.jarvis.phone", "files") {
-    $folder = $folder.GetFolder.Items() | Where-Object { $_.Name -eq $part } | Select-Object -First 1
-    if (-not $folder) { Write-Output "Couldn't find '$part' on the phone. Open the Jarvis app once, then try again."; exit 1 }
+function Find-Part($from, [string[]]$parts) {
+    foreach ($part in $parts) {
+        if ($from) { $from = $from.GetFolder.Items() | Where-Object { $_.Name -eq $part } | Select-Object -First 1 }
+    }
+    $from
 }
+# The storage is called "Internal shared storage" on some phones and something else on others, so look inside each one.
+$devices = @($shell.Namespace(17).Items() | Where-Object { $_.IsFolder -and -not $_.IsFileSystem })
+if (-not $devices) { Write-Output "No phone found. Plug it in, unlock it and choose File transfer."; exit 1 }
+$storages = @($devices | ForEach-Object { $_.GetFolder.Items() } | Where-Object { $_.IsFolder })
+if (-not $storages) { Write-Output "The phone isn't sharing its files. Unlock it and choose File transfer."; exit 1 }
+$folder = $storages | ForEach-Object { Find-Part $_ "Android", "data", "com.jarvis.phone", "files" } | Select-Object -First 1
+if (-not $folder) { Write-Output "Couldn't find the Jarvis app's folder on the phone. Open the Jarvis app once, then try again."; exit 1 }
 if ($Action -eq "put") {
-    $folder.GetFolder.CopyHere($Path, 16)
     $name = [IO.Path]::GetFileNameWithoutExtension($Path)
+    # one that is still there from last time must not be taken for the new copy
+    if ($folder.GetFolder.Items() | Where-Object { $_.Name -eq $name -or $_.Name -eq "$name.json" }) {
+        Write-Output "The phone hasn't taken in the last pairing yet. Close the Jarvis app on the phone, open it again, then try again."; exit 1
+    }
+    $folder.GetFolder.CopyHere($Path, 16)
     foreach ($i in 1..40) {
         Start-Sleep -Milliseconds 500
         if ($folder.GetFolder.Items() | Where-Object { $_.Name -eq $name -or $_.Name -eq "$name.json" }) { exit 0 }

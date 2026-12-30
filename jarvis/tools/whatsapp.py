@@ -12,6 +12,7 @@ Reading happens locally through Windows UI Automation (the accessibility interfa
 WhatsApp links can target a chat only by phone number, so names are looked up in a small contact
 list kept in Jarvis's local settings."""
 import difflib
+import logging
 import os
 import re
 import time
@@ -19,26 +20,36 @@ import urllib.parse
 
 from ..config import settings
 
-# Speech recognition often writes the app's name in other ways.
-_APP_NAME = re.compile(r"\bwhat'?s\s?app\b|\bwhats\s?up\b(?=\s*$)", re.I)
+log = logging.getLogger("whatsapp")
 
-_PATTERNS = [
-    # "send hi to sam on whatsapp"
-    re.compile(r"^(?:please )?(?:send|text|message|whatsapp|tell)\s+(?P<msg>.+?)\s+to\s+(?P<name>[\w .'-]+?)\s+(?:on|in|via|through|using|over)\s+whatsapp$", re.I),
+# Speech recognition often writes the app's name in other ways.
+_APP_NAME = re.compile(r"\bwhat'?s\s?app\b|(?:(?<=\bon )|(?<=\bin )|(?<=\bvia )|(?<=\bmy )|(?<=\bover )|(?<=\bcheck )|(?<=\bopen )|(?<=\bread )|(?<=\busing )|"
+                       r"(?<=\bthrough ))whats\s?up\b(?=\W*$)", re.I)
+
+_ON = r"(?:on|in|via|through|using|over)\s+whatsapp"
+_SAY = r"(?:\s*:\s*|\s+(?:saying|that says|to say|and say|that)\b[\s:,]*)"
+_NAME = r"(?P<name>[\w.'-]+(?: [\w.'-]+){0,3}?)"
+_PATTERNS = [re.compile("^" + p + "$", re.I | re.S) for p in (
+    # "send a whatsapp message to sam saying hi", "message sam on whatsapp saying hi", "whatsapp sam: hi", "whatsapp mum that i'm late"
+    rf"(?:send|write)\s+(?:an?\s+)?(?:whatsapp|message|text)(?:\s+message)?\s+to\s+{_NAME}(?:\s+{_ON})?{_SAY}(?P<msg>.+)",
+    rf"(?:text|message|whatsapp)\s+(?:a message to\s+)?{_NAME}(?:\s+{_ON})?{_SAY}(?P<msg>.+)",
     # "send sam a whatsapp saying hi"
-    re.compile(r"^(?:send|write)\s+(?P<name>[\w .'-]+?)\s+a\s+whatsapp(?: message)?\s*(?:saying|that says|:)?\s*(?P<msg>.+)$", re.I),
-    # "message sam on whatsapp saying hi" / "whatsapp sam: hi"
-    re.compile(r"^(?:please )?(?:send|text|message|whatsapp)\s+(?:a message to\s+)?(?P<name>[\w .'-]+?)\s+(?:(?:on|in|via)\s+whatsapp\s*)?(?:saying|that says|that|:)\s*(?P<msg>.+)$", re.I),
-    # "on whatsapp, send hi to sam"
-    re.compile(r"^(?:on|in)\s+whatsapp,?\s+(?:send|text|tell)\s+(?P<msg>.+?)\s+to\s+(?P<name>[\w .'-]+)$", re.I),
-]
+    rf"(?:send|write)\s+{_NAME}\s+an?\s+(?:whatsapp(?:\s+message)?|(?:message|text)\s+{_ON}){_SAY}?\s*(?P<msg>.+)",
+    # "tell sam on whatsapp to call me", "text my mum on whatsapp hello"
+    rf"(?:tell|text|message)\s+{_NAME}\s+{_ON}(?:{_SAY}|\s*,?\s+(?:to\s+)?)(?P<msg>.+)",
+    # "tell sam to call me on whatsapp"
+    rf"tell\s+(?!(?:hi|hello|hey|thanks|thank|good|happy|yes|no|ok|okay|sorry|congratulations|bye)\b){_NAME}\s+(?:to|that)\s+(?P<msg>.+?)\s+{_ON}[.?!]*",
+    # "send hi to sam on whatsapp": the last "to" is the one before the name
+    rf"(?:send|text|message|whatsapp|tell|say)\s+(?P<msg>.+)\s+to\s+{_NAME}\s+{_ON}[.?!]*")]
+_NOT_NAMES = {"me", "us", "him", "her", "them", "it", "this", "that", "you", "everyone", "everybody", "someone", "somebody", "people", "a", "the", "hi", "hello"}
+_NO_MESSAGE = re.compile(r"(?:an?|the|this|that|my)?\s*(?:whatsapp|message|text|it|please)(?:\s+(?:message|text))?|please|and\b(?! say).*|now", re.I)
 
 _WA = r"(?:\s+(?:on|in|over|through|from)\s+whatsapp)"
 _READ = [
     # "has sam replied (to my message) on whatsapp", "did sam text me back", "has sam send any replies"
-    re.compile(r"^(?:has|have|did)\s+(?P<name>.+?)\s+(?:sen[dt]|repl|respond|answer|text|messag|writ|wrote|got back|said|say|seen|read|opened|looked)", re.I),
+    re.compile(r"^(?:has|have|did)\s+(?!(?:i|we|you)\b)(?P<name>.+?)\s+(?:sen[dt]|repl|respond|answer|text|messag|writ|wrote|got back|said|say|seen|read|opened|looked)", re.I),
     # "any reply from sam on whatsapp", "did i get a message from sam"
-    re.compile(r"\b(?:any|a|an)\s+(?:(?:new|unread)\s+)?(?:repl(?:y|ies)|messages?|response|answer|texts?)\s+from\s+(?P<name>.+?)" + _WA + r"?$", re.I),
+    re.compile(r"\b(?:any|a|an)\s+(?:(?:new|unread)\s+)?(?:whatsapp\s+)?(?:repl(?:y|ies)|messages?|response|answer|texts?)\s+from\s+(?P<name>.+?)" + _WA + r"?$", re.I),
     # "what did sam say on whatsapp"
     re.compile(r"^what\s+did\s+(?P<name>.+?)\s+(?:say|send|reply|write|text)", re.I),
     # "read my chat with sam on whatsapp", "open my whatsapp chat with sam", "what's in my chat with sam"
@@ -176,6 +187,15 @@ def _session(work):
     and minimise it again afterwards."""
     if not settings.get("whatsapp_read", True):
         raise ReadError("Reading WhatsApp is turned off in Connections.")
+    import comtypes
+    try:
+        return _with_window(work)
+    except comtypes.COMError as e:
+        log.warning("WhatsApp window: %s", e)
+        raise ReadError("WhatsApp's window changed while I was reading it. Ask me again in a moment.") from e
+
+
+def _with_window(work):
     import win32gui
     from . import uia
     client, U = uia._client(), uia._U()
@@ -254,9 +274,23 @@ _STATUS = re.compile(r"^\s*(sent|delivered|read|pending|played|seen)\s*$", re.I)
 def parse_messages(tokens):
     """Messages from the chat panel's pieces in reading order: ("me", "You:") starts one of your messages,
     ("t", text) is text or an emoji, ("status", "Read") follows your message's time, ("quote", ...) is a quoted
-    message (left out). Every message ends with its time. Returns [{me, text, time, day, status}]."""
+    message (left out). Every message ends with its time. Returns [{me, text, time, day, status}]; text is "" for a photo or
+    voice note. A message can itself be just a time or a day ("7:30", "Friday"): then the real time comes straight after it."""
     msgs, parts, me, day = [], [], False, ""
-    for kind, val in tokens:
+    texts = [(v or "").replace("\u200b", "").strip() if k == "t" else "" for k, v in tokens]
+    twelve = any(_MSG_TIME.match(v) and v[-1] in "mM." for v in texts)              # this WhatsApp writes "9:05 PM"
+    minutes = lambda v: (int(v.split(":")[0]) % 12 + 12 * ("p" in v.lower()) if v[-1] in "mM." else int(v.split(":")[0])) * 60 + int(re.search(r":(\d+)", v)[1])
+
+    def is_text(n):
+        """Whether the time-like piece n is what somebody wrote."""
+        v = texts[n]
+        if not (n + 1 < len(texts) and _MSG_TIME.match(texts[n + 1])):
+            return False
+        if twelve and v[-1] not in "mM.":
+            return True
+        return bool(not parts and msgs and minutes(v) < minutes(msgs[-1]["time"]) and minutes(texts[n + 1]) >= minutes(msgs[-1]["time"]))
+
+    for n, (kind, val) in enumerate(tokens):
         val = (val or "").replace("\u200b", "")
         v = val.strip()
         if kind == "me":
@@ -264,12 +298,15 @@ def parse_messages(tokens):
         elif kind == "status":
             if msgs and msgs[-1]["me"] and not msgs[-1]["status"]:
                 msgs[-1]["status"] = _STATUS.match(val).group(1).capitalize() if _STATUS.match(val) else v
-        elif kind == "t" and _MSG_TIME.match(v):
+        elif kind == "t" and _MSG_TIME.match(v) and re.match(r"0?0:", v) and is_text(n):
+            continue                              # a voice note's length
+        elif kind == "t" and _MSG_TIME.match(v) and not is_text(n):
             text = re.sub(r"\s+", " ", " ".join(parts)).strip()
-            if text:
+            if text or me or not msgs or msgs[-1]["time"] != v:       # the same time again on its own isn't another message
                 msgs.append({"me": me, "text": text, "time": v, "day": day, "status": ""})
             parts, me = [], False
-        elif kind == "t" and _DAY.match(v) and not parts:
+        elif kind == "t" and _DAY.match(v) and not parts and not (
+                me or n + 1 < len(texts) and _MSG_TIME.match(texts[n + 1]) and not re.match(r"0?0:", texts[n + 1])):
             day = v
         elif kind == "t" and v and v not in ("~", "Forwarded", "You"):
             parts.append(v.lstrip("~ ").strip() if v.startswith("~") else v)
@@ -317,22 +354,49 @@ def _panel_tokens(panel):
     return tokens
 
 
+def _same(a, b):
+    """The same chat name? The list and the message box differ in the spaces around emoji and their invisible parts."""
+    a, b = (re.sub(r"[\s\u200b-\u200f\ufe0e\ufe0f]", "", x or "") for x in (a, b))
+    return bool(a) and a == b
+
+
 def _compose(client, U, root, chat):
     """The message box of the open chat, if that chat is `chat`. WhatsApp labels it "Type a message to <chat>", or
     "Type a message to group <chat>" for a group."""
-    for label in (f"Type a message to {chat}", f"Type a message to group {chat}"):
-        cond = client.CreateAndCondition(client.CreatePropertyCondition(U.UIA_ControlTypePropertyId, 50004),
-                                         client.CreatePropertyCondition(U.UIA_NamePropertyId, label))
-        if box := root.FindFirst(U.TreeScope_Descendants, cond):      # "not found" is an empty pointer, not None
+    edits = root.FindAll(U.TreeScope_Descendants, client.CreatePropertyCondition(U.UIA_ControlTypePropertyId, 50004))
+    for i in range(min(edits.Length, 8)):
+        name = edits.GetElement(i).CurrentName or ""
+        if _same(name, f"Type a message to {chat}") or _same(name, f"Type a message to group {chat}"):
+            return edits.GetElement(i)
+    return None
+
+
+def _showing(client, U, root, chat):
+    """Something inside the open chat if it's `chat`: its message box, or its name at the top of the window (a group where
+    only admins can post has no message box). None if another chat is open, or while WhatsApp is redrawing."""
+    import comtypes
+    try:
+        if box := _compose(client, U, root, chat):
             return box
+        side = _named(client, U, root, "Chat list") or _named(client, U, root, "Search results.")
+        if side is None:
+            return None
+        edge, win = side.CurrentBoundingRectangle.right, root.CurrentBoundingRectangle
+        same = root.FindAll(U.TreeScope_Descendants, client.CreatePropertyCondition(U.UIA_NamePropertyId, chat))
+        for i in range(min(same.Length, 40)):
+            r = same.GetElement(i).CurrentBoundingRectangle
+            if r.right > r.left >= edge - 5 and r.top < win.top + (win.bottom - win.top) * 0.2:
+                return same.GetElement(i)
+    except comtypes.COMError:
+        pass
     return None
 
 
 def _open(client, U, root, row, chat, wait=6):
     """Open a chat-list row and wait until WhatsApp shows that chat. Of the row's selectable parts only the header
-    opens it, so each is tried in turn. Returns the chat's message box, or None."""
+    opens it, so each is tried in turn. Returns something inside the open chat (see _showing), or None."""
     items = row.FindAll(4, client.CreatePropertyCondition(U.UIA_ControlTypePropertyId, 50029))
-    for i in range(items.Length):
+    for i in [*range(1, items.Length), 0][:items.Length]:       # the first one is the whole row, which opens nothing
         pat = items.GetElement(i).GetCurrentPattern(10010)  # SelectionItem
         if not pat:
             continue
@@ -342,12 +406,110 @@ def _open(client, U, root, row, chat, wait=6):
             continue
         deadline = time.time() + wait
         while time.time() < deadline:
-            box = _compose(client, U, root, chat)
+            box = _showing(client, U, root, chat)
             if box is not None:
                 return box
             time.sleep(0.3)
-        wait = 2  # the first part usually doesn't open it: don't wait as long for the others
+        wait = min(wait, 3)  # it wasn't that part: don't wait as long for the others
     return None
+
+
+def _search_box(client, U, root, typed=None):
+    """WhatsApp's search box above the chat list, or None. It loses its name once something is typed in it, so then it's
+    known by holding exactly `typed`. The message box ("Type a message to ...") is never taken for it."""
+    edits = root.FindAll(U.TreeScope_Descendants, client.CreatePropertyCondition(U.UIA_ControlTypePropertyId, 50004))
+    for i in range(min(edits.Length, 6)):
+        e = edits.GetElement(i)
+        name = e.CurrentName or ""
+        if name.startswith("Search or start") or (not name and typed and _value(U, e).CurrentValue.strip() == typed.strip()):
+            return e
+    return None
+
+
+def _value(U, e):
+    return e.GetCurrentPattern(10002).QueryInterface(U.IUIAutomationValuePattern)
+
+
+def _named(client, U, root, name):
+    return root.FindFirst(U.TreeScope_Descendants, client.CreatePropertyCondition(U.UIA_NamePropertyId, name)) or None
+
+
+def _type_search(client, U, root, text, typed=None):
+    """Put `text` in the search box ("" clears it, when it holds `typed`) without taking the keyboard. WhatsApp redraws
+    while it searches, so a failed try is repeated. Returns True once it's done."""
+    import comtypes
+    for _ in range(5):
+        try:
+            box = _search_box(client, U, root, typed)
+            if box is not None:
+                _value(U, box).SetValue(text)
+                return True
+        except comtypes.COMError:
+            pass
+        time.sleep(0.3)
+    log.warning("WhatsApp: couldn't use the search box")
+    return False
+
+
+def _search_empty(client, U, root):
+    box = _search_box(client, U, root)
+    return box is not None and not (_value(U, box).CurrentValue or "").strip()
+
+
+def _open_searched(client, U, root, name, timeout=6):
+    """A chat too far down to be in the loaded list: look it up with WhatsApp's own search and open it. The search box is
+    always cleared again. Returns (the chat, or None if there's no such chat; whether it opened)."""
+    import comtypes
+    if not _search_empty(client, U, root):         # you're searching for something yourself: leave that alone
+        return None, False
+    # the first words are enough, and emoji or odd symbols would make the search miss: the full name is matched below
+    words = " ".join(re.findall(r"\w[\w'’-]*", name)[:3]) or name
+    try:
+        if not _type_search(client, U, root, words):
+            return None, False
+        last, deadline = None, time.time() + timeout
+        while time.time() < deadline:
+            time.sleep(0.4)
+            try:
+                results = _named(client, U, root, "Search results.")
+                rows = _rows(client, results) if results is not None else []
+                names = [c["chat"] for c, _ in rows]
+                if not names or names != last:     # still filling in
+                    last = names
+                    continue
+                found = match_chat([c for c, _ in rows], name, guess=False)
+                if not found:
+                    return None, False
+                row = next(r for c, r in rows if c is found)
+                return found, _opened(client, U, root, row, found["chat"])
+            except comtypes.COMError:              # redrawn under us: read it again
+                last = None
+        return None, False
+    finally:
+        _type_search(client, U, root, "", typed=words)
+        deadline = time.time() + 4
+        while time.time() < deadline and _named(client, U, root, "Chat list") is None:
+            time.sleep(0.2)
+
+
+def _go_to_chat(client, U, root, rows, name):
+    """Open the chat for `name`: from the loaded list, else through WhatsApp's search. Returns (chat or None, opened)."""
+    loaded = [c for c, _ in rows]
+    found = match_chat(loaded, name, guess=False)
+    if not found:
+        found, opened = _open_searched(client, U, root, name)
+        if found:
+            return found, opened
+        found = match_chat(loaded, name)           # a close spelling ("suriya" for "surya"), which the search can't find
+    if not found:
+        return None, False
+    row = next(r for c, r in rows if c is found)
+    return found, _opened(client, U, root, row, found["chat"])
+
+
+def _opened(client, U, root, row, chat):
+    """Open that row, unless it's open already."""
+    return bool(_showing(client, U, root, chat) or _open(client, U, root, row, chat))
 
 
 def _open_chat_name(client, U, root):
@@ -371,14 +533,13 @@ def read_chat(name):
     {"chat", "messages", "was_unread"}; the chat you had open before is opened again afterwards."""
     def work(client, U, root, grid):
         rows = _rows(client, grid)
-        found = match_chat([c for c, _ in rows], name)
-        if not found:
-            raise ReadError(f"I don't see a chat with {name} among your {len(rows)} most recent WhatsApp chats. "
-                            "If it's saved under another name, ask me with that name.")
-        row = next(r for c, r in rows if c is found)
         before = _open_chat_name(client, U, root)
-        box = _compose(client, U, root, found["chat"]) or _open(client, U, root, row, found["chat"])
-        if box is None:
+        found, opened = _go_to_chat(client, U, root, rows, name)
+        if not found:
+            raise ReadError(f"I couldn't find a WhatsApp chat called {name}, in the list or by searching. "
+                            "If it's saved under another name, ask me with that name.")
+        box = _showing(client, U, root, found["chat"]) if opened else None
+        if not box:
             raise ReadError(f"I couldn't open your chat with {found['chat']} in WhatsApp.")
         walker, chat_list = client.RawViewWalker, client.CreatePropertyCondition(U.UIA_NamePropertyId, "Chat list")
         panel = box
@@ -388,13 +549,14 @@ def read_chat(name):
                 break
             panel = parent
         msgs = parse_messages(_panel_tokens(_cached_tree(client, U, panel)))
-        if before and before != found["chat"]:  # back to the chat you had open
-            prev = next((r for c, r in rows if c["chat"] == before), None)
-            if prev is not None:
-                try:
+        if before and not _same(before, found["chat"]):  # back to the chat you had open
+            try:
+                grid = _named(client, U, root, "Chat list") or grid      # searching draws the list again
+                prev = next((r for c, r in _rows(client, grid) if _same(c["chat"], before)), None)
+                if prev is not None:
                     _open(client, U, root, prev, before, wait=3)
-                except Exception:
-                    pass
+            except Exception:
+                pass
         return {"chat": found["chat"], "messages": msgs, "was_unread": found["unread"], "row": found}
     return _session(work)
 
@@ -402,12 +564,10 @@ def read_chat(name):
 def show_chat(name):
     """Bring WhatsApp to the front with that chat open (the "open" button on a task's source)."""
     def work(client, U, root, grid):
-        rows = _rows(client, grid)
-        found = match_chat([c for c, _ in rows], name)
+        found, opened = _go_to_chat(client, U, root, _rows(client, grid), name)
         if not found:
-            return f"I don't see a chat called {name} among the recent ones."
-        row = next(r for c, r in rows if c is found)
-        if _compose(client, U, root, found["chat"]) is None and _open(client, U, root, row, found["chat"]) is None:
+            return f"I couldn't find a WhatsApp chat called {name}, in the list or by searching."
+        if not opened:
             return f"I couldn't open the chat {found['chat']}."
         return f"Opened {found['chat']} in WhatsApp."
     try:
@@ -496,8 +656,10 @@ def _norm(s):
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", (s or "").lower())).strip()
 
 
-def match_chat(chats, name):
-    """Best chat for a spoken name: exact, then containing every word, then close spelling."""
+def match_chat(chats, name, guess=True):
+    """Best chat for a spoken name: exact, then having every word of it, then the only one it's the start of, then close spelling
+    (not with guess=False).
+    Never a name that merely has those letters in it: opening a chat marks it as read."""
     want = _norm(name)
     if not want:
         return None
@@ -505,10 +667,15 @@ def match_chat(chats, name):
     for c, n in zip(chats, names):
         if n == want:
             return c
-    for c, n in zip(chats, names):
-        if want in n or all(w in n.split() for w in want.split()):
-            return c
-    close = difflib.get_close_matches(want, names, n=1, cutoff=0.72)
+    whole = [(c, n) for c, n in zip(chats, names) if all(w in n.split() for w in want.split())]
+    if whole:
+        return next((c for c, n in whole if n.split()[0] == want.split()[0]), whole[0][0])
+    starts = [c for c, n in zip(chats, names) if len(want) >= 3 and any(n[m.start():].startswith(want) for m in re.finditer(r"\b\w", n))]
+    if len(starts) == 1:
+        return starts[0]
+    if not guess:
+        return None
+    close = difflib.get_close_matches(want, names, n=1, cutoff=0.8)
     if close:
         return chats[names.index(close[0])]
     first = want.split()[0]
@@ -589,14 +756,26 @@ def chats_for_ai(name=""):
 
 def parse(text):
     """Return (name, message) for a WhatsApp send request, or None."""
-    t = normalise(text)
+    t = _APP_NAME.sub("whatsapp", text.strip())
     if "whatsapp" not in t.lower():
         return None
+    t = re.sub(r"^(?:(?:hey|ok|okay|please|jarvis|can you|could you|will you|would you)[,!]?\s+)+", "", t, flags=re.I)
+    if m := re.match(rf"{_ON},?\s+(.+)$", t, re.I | re.S):       # "on whatsapp, send hi to sam"
+        t = m[1].rstrip(" .!") + " on whatsapp"
+    if re.search(r"\b(?:but|and)\s+(?:don'?t|do not|never)\s+send\b", t, re.I):
+        return None
+    if m := re.match(rf"tell\s+(.+?)\s+{_ON}[.?!]*$", t, re.I | re.S):       # "tell sam i'm late on whatsapp", when sam is saved
+        words = m[1].split()
+        for n in (3, 2, 1):
+            if len(words) > n and words[n].lower() not in ("to", "that") and find_contact(" ".join(words[:n]))[1]:
+                return " ".join(words[:n]), " ".join(words[n:])
     for p in _PATTERNS:
-        m = p.match(t)
-        if m:
-            msg = m.group("msg").strip().strip("\"'")
-            return m.group("name").strip(), msg
+        if m := p.match(t):
+            name = re.sub(r"^my\s+", "", m["name"].strip(), flags=re.I)
+            msg = re.sub(rf"\s+{_ON}[.?!]*$", "", m["msg"].strip(), flags=re.I).strip("\"' ").removesuffix(".")
+            if name.lower() in _NOT_NAMES or not msg or _NO_MESSAGE.fullmatch(msg):
+                return None
+            return name, msg
     return None
 
 
@@ -605,18 +784,42 @@ def contacts():
 
 
 def find_contact(name):
-    book = contacts()
-    lowered = {k.lower(): k for k in book}
-    key = name.lower().strip()
-    if key in lowered:
-        return lowered[key], book[lowered[key]]
-    close = difflib.get_close_matches(key, list(lowered), n=1, cutoff=0.75)
-    return (lowered[close[0]], book[lowered[close[0]]]) if close else (None, None)
+    """(name, number) of the saved contact that is clearly meant: the same name, or the only one with it as a word ("sam" for
+    "Sam Lee"). A name that only looks like it is never used (see similar_contacts)."""
+    book, want = contacts(), _norm(name)
+    if not want:
+        return None, None
+    same = [k for k in book if k.lower().strip() == name.lower().strip()] or [k for k in book if _norm(k) == want]
+    hits = same or [k for k in book if set(want.split()) <= set(_norm(k).split())]
+    return (hits[0], book[hits[0]]) if len(hits) == 1 else (None, None)
+
+
+def similar_contacts(name):
+    """Saved names that may have been meant when find_contact isn't sure."""
+    book, want = contacts(), _norm(name)
+    if not want:
+        return []
+    words = [k for k in book if set(want.split()) <= set(_norm(k).split())]
+    near = [k for k in book if max([difflib.SequenceMatcher(None, want, _norm(k)).ratio(),
+                                    *(difflib.SequenceMatcher(None, want, w).ratio() for w in _norm(k).split())]) >= 0.65
+            or set(_norm(k).split()) < set(want.split()) or len(want) >= 3 and _norm(k).startswith(want)]
+    return (words or near)[:4]
+
+
+def _which(name):
+    """The question to ask when it isn't clear who is meant, or ''."""
+    near = similar_contacts(name)
+    if not near:
+        return ""
+    if len(near) == 1:
+        return f"I don't have {name} saved for WhatsApp. Did you mean {near[0]}? I haven't sent anything."
+    return f"Which one do you mean: {', '.join(near[:-1])} or {near[-1]}? I haven't sent anything."
 
 
 def save_contact(name, phone):
     digits = re.sub(r"\D", "", phone or "")
-    if not name.strip() or len(digits) < 8:
+    digits = digits[2:] if digits.startswith("00") else digits
+    if not name.strip() or not 8 <= len(digits) <= 15 or digits.startswith("0"):       # WhatsApp needs the country code
         raise ValueError("Give a name and a full number with country code, e.g. +971 50 123 4567.")
     book = contacts()
     book[name.strip()] = digits
@@ -661,12 +864,28 @@ def _whatsapp_in_front(timeout):
     return False
 
 
+def _box_text():
+    """What's written in the box the cursor is in, or None when Windows can't say."""
+    from . import uia
+    try:
+        e = uia._client().GetFocusedElement()
+        value = str(e.GetCurrentPropertyValue(30045) or "")
+        if not value and (pattern := e.GetCurrentPattern(10014)):
+            value = pattern.QueryInterface(uia._U().IUIAutomationTextPattern).DocumentRange.GetText(-1)
+        return value
+    except Exception as e:
+        log.info("couldn't read the message box: %s", e)
+        return None
+
+
 def send_to(name, text):
     """Opens the saved contact's chat with `text` typed in and presses Enter in WhatsApp to send it.
     Only for saved contacts (a name alone can't pick a chat), and only once WhatsApp is the window in front."""
     if not settings["whatsapp_enabled"]:
         return "WhatsApp is turned off in Connections."
     found, phone = find_contact(name)
+    if not phone and (ask := _which(name)):
+        return ask
     if not phone:
         return draft_to(name, text) + " I can only send by myself to contacts saved in Connections."
     open_with_message(text, phone)
@@ -677,14 +896,25 @@ def send_to(name, text):
         return f"You switched away from WhatsApp, so I left the message to {found} unsent."
     import win32api
     import win32con
+    mine = _norm(text)[:60] or text.strip()
+    there = lambda: (seen := _box_text()) is not None and mine in (_norm(seen) or seen)
+    ready = there()
     win32api.keybd_event(win32con.VK_RETURN, 0, 0, 0)
     win32api.keybd_event(win32con.VK_RETURN, 0, win32con.KEYEVENTF_KEYUP, 0)
-    return f"Sent to {found} on WhatsApp."
+    if not ready:
+        return f"I pressed Send to {found} on WhatsApp, but I couldn't check that it went. Have a quick look."
+    for _ in range(8):
+        time.sleep(0.25)
+        if not there():
+            return f"Sent to {found} on WhatsApp."
+    return f"I pressed Send, but the message to {found} is still in the box. Have a look at WhatsApp."
 
 
 def draft_to(name, text):
     """Open WhatsApp at `name`'s chat (if saved) with `text` typed in. Never sends."""
     found, phone = find_contact(name) if name else (None, None)
+    if name and not found and settings["whatsapp_enabled"] and (ask := _which(name)):
+        return ask
     result = open_with_message(text, phone or "")
     if name and not found and settings["whatsapp_enabled"]:
         result += f" I don't have a number saved for {name}; add one in Connections to open their chat directly."

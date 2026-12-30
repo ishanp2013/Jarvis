@@ -59,7 +59,7 @@
       <canvas id="orb" width="640" height="640"></canvas>
     </div>
     <div class="state-label" id="state-label">Starting up…</div>
-    <div class="hint" id="hint">Say "Hey Jarvis", or press Talk.</div>
+    <div class="hint" id="hint"></div>
     <div class="controls">
       <button id="btn-mic" class="round" title="Microphone on/off">Mic</button>
       <button id="btn-talk" class="round primary" title="Talk">Talk</button>
@@ -536,7 +536,7 @@
       </div>
       <div class="card">
         <h3>WhatsApp</h3>
-        <p class="muted">Jarvis sends to saved contacts through the WhatsApp app (or only fills the message in, if "Ask before sending" is on). To answer "has Sam replied on WhatsApp?" he reads WhatsApp Desktop's chat list on this PC: chat names, the last message's preview and unread counts. He never opens chats or marks them read.</p>
+        <p class="muted">Jarvis sends to saved contacts through the WhatsApp app (or only fills the message in, if "Ask before sending" is on). To answer "has Sam replied on WhatsApp?" he reads WhatsApp Desktop's chat list on this PC: chat names, the last message's preview and unread counts. That doesn't open or mark anything as read. If you ask what one person said, he opens that chat to read it, which marks it as read.</p>
         <label class="check"><input type="checkbox" data-set="whatsapp_enabled"> Allow WhatsApp messages</label>
         <label class="check"><input type="checkbox" data-set="whatsapp_read"> Let Jarvis read the WhatsApp chat list</label>
         <p class="muted">Contacts: save a number so "send hi to Sam on WhatsApp" opens that chat directly. Numbers stay on this PC.</p>

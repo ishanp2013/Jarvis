@@ -40,8 +40,11 @@ def _run(*args, timeout=20):
     exe = cli()
     if not exe:
         raise RuntimeError("KDE Connect isn't installed on this laptop. Get it from the Microsoft Store and pair your phone.")
-    r = subprocess.run([exe, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=timeout, creationflags=CREATE_NO_WINDOW)
+    try:
+        r = subprocess.run([exe, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, creationflags=CREATE_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("KDE Connect took too long to answer. Open it on this laptop and try again.") from None
     return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
 
 
@@ -106,6 +109,8 @@ def ping(message="Jarvis is connected."):
 
 def open_url(url):
     if not re.match(r"^(https?|tel|mailto):", url):
+        if not re.fullmatch(r"[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?", url, re.I):
+            raise RuntimeError(f"I can't open {url} on your phone: I only know a few apps there, like YouTube, WhatsApp and Spotify, and web links.")
         url = "https://" + url
     dev, _ = _do("--share", url)
     return dev

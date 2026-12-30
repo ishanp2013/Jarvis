@@ -30,6 +30,11 @@ _DAY = "(?:" + "|".join(DAYS) + ")s?"
 _EVERY = re.compile(rf"\b(?:every|each)\s+(?P<which>day|weekday|week ?end|morning|afternoon|evening|night|{_DAY}(?:(?:\s*,\s*|\s+and\s+){_DAY})*)\b"
                     r"(?:\s+(?P<part>morning|afternoon|evening|night))?", re.I)
 _AT = re.compile(r"\bat\s+(?P<h>\d{1,2})(?:[:.](?P<m>\d\d))?\s*(?P<ap>[ap]\.?m\.?)?(?![\w:])", re.I)
+# "text Sam that I have practice every Monday", "a presentation about why birds sing every morning": the "every" is part of what is
+# said or written, not when to do it. (After "remind me" and "tell me" it is always the timetable.)
+_ASIDE = re.compile(r"\b(?:that|saying|says?|said|why|how|what|when|where|who|because)\b|"
+                    r"\b(?:i|we|he|she|they|it|you)(?:'(?:m|re|s|ve|ll|d))?\s+(?:have|has|had|am|are|is|was|go|goes|do|does|get|gets|play|work|need|want|will|can|train)\b|"
+                    r"\b(?:i|we|he|she|they)'(?:m|re|s|ve)\b", re.I)
 _USUAL = {"morning": "08:00", "afternoon": "15:00", "evening": "18:00", "night": "21:00"}
 
 
@@ -38,6 +43,8 @@ def parse_schedule(text):
     t = re.sub(_POLITE, "", (text or "").strip().rstrip(".!?"), flags=re.I)
     every = _EVERY.search(t)
     if not every or re.match(r"^(?:what|how|why|do|does|did|is|are|when|i|i'm|im|my|we|there|it|remember)\b", t, re.I):
+        return None
+    if _ASIDE.search(t[:every.start()]) and not re.match(r"^(?:remind me|tell me|let me know|show me|check|give me)\b", t, re.I):
         return None
     which = every["which"].lower().replace(" ", "")
     part = (every["part"] or (which if which in _USUAL else "")).lower()
@@ -55,7 +62,10 @@ def parse_schedule(text):
         h, m, ap = int(at["h"]), int(at["m"] or 0), (at["ap"] or "").lower().replace(".", "")
         if h > 23 or m > 59:
             return None
-        if ap == "pm" or (not ap and part in ("afternoon", "evening", "night")):
+        if not ap and part == "night" and (h == 12 or h <= 5):          # "every night at 12", "at 1": after midnight, so the next day
+            h %= 12
+            days = sorted((d + 1) % 7 for d in days)
+        elif ap == "pm" or (not ap and part in ("afternoon", "evening", "night")):
             h = h % 12 + 12
         elif ap == "am":
             h %= 12
@@ -73,6 +83,8 @@ def parse_schedule(text):
 
 
 def describe_schedule(s):
+    if s.get("once"):
+        return f"{dt.date.fromisoformat(s['once']):%A %d %B} at {s['time']}: {s['do']}"
     days = s["days"]
     when = ("every day" if len(days) == 7 else "every weekday" if days == [0, 1, 2, 3, 4] else "every weekend" if days == [5, 6]
             else "every " + " and ".join(DAYS[d].title() for d in days))
@@ -80,7 +92,9 @@ def describe_schedule(s):
 
 
 def due(s, now):
-    """Within ten minutes after its time, on one of its days, and not done today."""
+    """Within ten minutes after its time, on one of its days, and not done today. A one-off reminder is never skipped, only late."""
+    if s.get("once"):
+        return now.strftime("%Y-%m-%d %H:%M") >= f"{s['once']} {s['time']}"
     h, m = map(int, s["time"].split(":"))
     late = (now - now.replace(hour=h, minute=m, second=0, microsecond=0)).total_seconds()
     return now.weekday() in s["days"] and 0 <= late <= 600 and s.get("last") != now.date().isoformat()
@@ -147,7 +161,8 @@ def wants_card(text):
 
 def sum_card(text):
     """A picture of a small sum, made here so the counting is always right. None for anything else."""
-    if not (m := _SUM.search(text or "")):
+    # "chart my marks: maths 10/10" holds marks, not a sum
+    if re.search(r"\b(?:chart|graph|plot|timeline|quiz|marks?|scores?|results?|grades?)\b", text or "", re.I) or not (m := _SUM.search(text or "")):
         return None
     a, op, b = int(m[1]), m[2].lower(), int(m[3])
     if op in ("times", "x", "*", "\u00d7", "multiplied by") and 1 <= a <= 12 and 1 <= b <= 12:
@@ -206,18 +221,28 @@ button.yes{{background:#17532b}}button.no{{background:#6b1f1f}}.note{{color:#c9b
 # ---------------------------------------------------------------- explaining with pictures
 # "explain this error" is a quick look at the screen; a whole topic, or the whole page, gets the cards
 _EXPLAIN = re.compile(_POLITE + r"(?:explain (?:to me )?(?:how|why|what)\b(?!.*\b(?:you|this|that|these|those|it)\b).+|"
-                      r"explain (?:to me )?(?:this|the) (?:page|article|website|webpage)\b.*|visuali[sz]e\b.+)", re.I | re.S)
+                      r"explain (?:to me )?(?:this|the) (?:page|article|website|webpage)\b.*|walk me through (?!how to\b)[^?]+|visuali[sz]e\b.+)", re.I | re.S)
+_COPIED = re.compile(r"\bclipboard\b|\b(?:i|i've|i have) (?:just )?copied\b|\bcopied text\b", re.I)
 _ON_SCREEN = re.compile(r"\b(?:this|the) (?:page|article|screen|website|webpage)\b|\bon (?:my|the) screen\b|^\W*(?:\w+ )*?explain this\W*$", re.I)
 
 
 def wants_explanation(text):
     t = (text or "").strip().rstrip(".!?")
-    return not _CARD.match(t) and bool(_EXPLAIN.match(t) or (_VISUAL.search(t) and _ASKS.match(t)))
+    return not _CARD.match(t) and not _COPIED.search(t) and bool(_EXPLAIN.match(t) or (_VISUAL.search(t) and _ASKS.match(t)))
 
 
 # ---------------------------------------------------------------- show me where
 _GUIDE = re.compile(_POLITE + r"(?:show me (?:how (?:to|do i|can i)|where (?:to|do i|i can))\b.+|show me where .+\b(?:button|option|setting|menu|tab|icon)\b.*|(?:where|what) do i (?:click|press|tap)\b.+|"
                     r"walk me through (?:how to )?.+|guide me (?:through|to)\b.+|point (?:at|to) .+)$", re.I)
+# "show me how to tie a tie", "walk me through photosynthesis": nothing to click there
+_ON_COMPUTER = re.compile(
+    r"\b(?:click|press|tap|button|menu|settings?|option|icon|tab|files?|folder|window|page|screen|app|browser|website|save|export|import|print|download|"
+    r"upload|install|uninstall|update|open|close|copy|paste|crop|attach|share|send|post|log ?in|log ?out|sign (?:in|out|up)|password|account|profile|"
+    r"wi-?fi|bluetooth|printer|keyboard|mouse|volume|brightness|resolution|wallpaper|background|theme|dark mode|font|bold|italic|margin|heading|"
+    r"slides?|cells?|column|row|chart|table|formula|document|spreadsheet|presentation|playlist|e-?mail|message|channel|server|shortcut|bookmark|"
+    r"extension|cookies|cache|history|notifications?|zoom|record|mute|undo|redo|format|insert|layer|video|photo|image|pdf|mp[34]|zip|"
+    r"windows|chrome|edge|word|excel|powerpoint|discord|spotify|telegram|whatsapp|notepad|youtube|google|gmail|classroom|canva|photoshop|"
+    r"capcut|steam|this|here|there|it)\b", re.I)
 GUIDE_SCHEMA = {"type": "object", "required": ["id", "say", "done"], "properties": {
     "id": {"type": "integer"}, "say": {"type": "string"}, "done": {"type": "boolean"}}}
 GUIDE_SYSTEM = (
@@ -228,7 +253,8 @@ GUIDE_SYSTEM = (
 
 
 def wants_guide(text):
-    return bool(_GUIDE.match((text or "").strip().rstrip(".!?")))
+    t = (text or "").strip().rstrip(".!?")
+    return bool(_GUIDE.match(t)) and (bool(_ON_COMPUTER.search(t)) or not re.match(_POLITE + r"(?:show me how|walk me|guide me)\b", t, re.I))
 
 
 def front_window(request):
@@ -264,6 +290,11 @@ def wait_for_click(box, should_stop, timeout=90):
     return None
 
 
+def _belongs(item, goal, say):
+    """Whether the thing picked is what the instruction or the goal talks about, and not just some number from the list."""
+    return not item["name"] or explain.fits(say, item["name"]) or explain.fits(goal, item["name"])
+
+
 def walk(goal, window, ask, say, should_stop, mark=None, wait=wait_for_click):
     """Ring one thing, wait for your click, look again. Returns (ok, what to say at the end). Never clicks for you."""
     def marker(box, label):
@@ -276,13 +307,20 @@ def walk(goal, window, ask, say, should_stop, mark=None, wait=wait_for_click):
             break
         title, items, _words = window.snapshot()
         listing = "\n".join(f"{i['id']}. {i['kind']}: {i['name']}" for i in items)
-        answer = ai.parse_json(ask(GUIDE_SYSTEM, f"Goal: {goal}\nAlready clicked: {', '.join(done_steps) or 'nothing'}\n"
-                                                 f"Window: {title}\n{listing}")) or {}
-        if answer.get("done"):
-            return True, str(answer.get("say") or "That's it.")[:300]
-        box = window._rects.get(answer.get("id"))
+        prompt = f"Goal: {goal}\nAlready clicked: {', '.join(done_steps) or 'nothing'}\nWindow: {title}\n{listing}"
+        for _ in range(2):
+            answer = ai.parse_json(ask(GUIDE_SYSTEM, prompt)) or {}
+            if answer.get("done"):
+                return True, str(answer.get("say") or "That's it.")[:300]
+            item = next((i for i in items if i["id"] == answer.get("id")), None)
+            box = window._rects.get(answer.get("id"))
+            if box and item and _belongs(item, goal, str(answer.get("say") or "")):
+                break
+            box = None
+            prompt += (f"\n\nYou picked {answer.get('id')} ({item['name'] if item else 'not in the list'}), which doesn't match what you said. Pick the "
+                       "right number and call it by its name in the list, or use done = true and say it isn't in this window.")
         if not box:
-            return False, "I couldn't find where to click for that."
+            return False, "I can't see that here, so I won't point at the wrong thing."
         step = str(answer.get("say") or "Click here")[:120]
         ring = (mark or marker)(box, step)
         say(step)
@@ -295,6 +333,20 @@ def walk(goal, window, ask, say, should_stop, mark=None, wait=wait_for_click):
         done_steps.append(step if clicked else "somewhere else")
         time.sleep(1.2)          # let the next screen appear
     return False, "Stopped."
+
+
+_ABOUT_PICTURE = re.compile(
+    _POLITE + r"(?:(?:what|who|which|where|why|how|is|are|does|do|did|explain|read|translate|solve|describe|summari[sz]e|identify|tell me|help|fix|check|look|convert|"
+    r"calculate|work out|define|answer|correct)\b.*\b(?:this|these|those|circled|here)\b.*"
+    r"|(?:explain|read|translate|solve|describe|summari[sz]e|identify|define|answer|fix|correct) (?:it|that)\b.*"
+    r"|(?:what|who)(?:'s| is| are| does| do) (?:it|that|they)(?: (?:mean|say|do|called|for|about|in \w+))*|(?:this|that|it) .*\?)$", re.I | re.S)
+
+
+def about_picture(text):
+    """Whether this is about what you just circled: "what's this?", "translate it", but not "turn it up" or "what time is it"."""
+    t = (text or "").strip()
+    return bool(_ABOUT_PICTURE.match(t if t.endswith("?") else t.rstrip(".!")) or _ABOUT_PICTURE.match(t.rstrip(".!?"))) \
+        and not re.search(r"\bthis (?:morning|afternoon|evening|week|weekend|month|year|time)\b", t, re.I)
 
 
 class Extras:
@@ -315,9 +367,10 @@ class Extras:
     def _schedules(self, text):
         t = text.lower().rstrip(".!?")
         book = list(settings.get("schedules") or [])
-        if re.match(_POLITE + r"(?:(?:what|which)(?:'s| is| are)?(?: my)? schedules?d?(?: jobs?)?|(?:list|show)(?: me)? (?:my )?schedule[ds](?: jobs?)?)$", t):
+        # "what's my schedule" is about your calendar, not these
+        if re.match(_POLITE + r"(?:(?:what|which)(?:'s| is| are)?(?: my)?|(?:list|show)(?: me)?(?: my| the)?) (?:schedules|scheduled(?: jobs?| tasks?)?|schedule jobs?|reminders)$", t):
             return ("Scheduled: " + "; ".join(describe_schedule(s) for s in book) + ".") if book else "Nothing is scheduled."
-        if m := re.match(_POLITE + r"(?:cancel|delete|remove|stop) (?:the |my )?(.*?)\s*scheduled? ?(?:jobs?|tasks?)?$", t):
+        if m := re.match(_POLITE + r"(?:cancel|delete|remove|stop) (?:the |my )?(.*?)\s*(?:scheduled? ?(?:jobs?|tasks?)?|reminders?)$", t):
             words = [w for w in re.findall(r"\w+", m[1]) if w not in ("all", "every", "of")]
             gone = [s for s in book if all(w in describe_schedule(s).lower() for w in words)]
             if not gone:
@@ -334,6 +387,11 @@ class Extras:
         s["id"] = int(time.time() * 1000)
         settings.update({"schedules": book + [s]})
         return f"Scheduled: {describe_schedule(s)}. I'll do it while I'm running."
+
+    def remind(self, at, what):
+        """Say this once, at that moment (or as soon as Jarvis is running after it)."""
+        s = {"days": [at.weekday()], "time": f"{at:%H:%M}", "once": at.date().isoformat(), "do": f"remind me to {what}", "id": int(time.time() * 1000)}
+        settings.update({"schedules": list(settings.get("schedules") or []) + [s]})
 
     def start_clock(self):
         if not self._clock:
@@ -355,7 +413,7 @@ class Extras:
         for s in book:
             if due(s, now):
                 s["last"] = now.date().isoformat()
-                settings.update({"schedules": book})
+                settings.update({"schedules": [x for x in book if not (x is s and s.get("once"))]})
                 if m := re.match(r"^(?:remind me|tell me)(?: to| that| about)? (.+)$", s["do"], re.I):
                     said = f"Reminder: {m[1]}."
                     self.brain.announce(said)
@@ -410,12 +468,13 @@ class Extras:
 
     def _circle(self, text):
         c = self.circle
-        if not c or time.time() - c["at"] > 60 or not re.search(r"\b(?:this|that|these|it|here|circled)\b", text, re.I):
+        if not c or time.time() - c["at"] > 60 or not about_picture(text):
             return None
         self.circle = None
         if self.brain._private_cloud():
             return "Private mode keeps your screen away from online AI."
-        return self.brain._vision(f"I circled this part of my screen. {text}", address=False, png=c["png"])
+        return self.brain._vision(f"I circled this part of my screen. {text}", address=False, png=c["png"],
+                                  what="of the part of my Windows screen that I circled with the mouse")
 
     # ---- show me where
     def _guide(self, text):
@@ -496,7 +555,14 @@ class Extras:
     def _card(self, text):
         if not wants_card(text):
             return None
-        card = sum_card(text) or ai.parse_json(ai.complete(CARD_SYSTEM, text, kind="chat", max_tokens=2500, schema=card_schema(text)))
+        card = sum_card(text)
+        for _ in range(2):              # a small model sometimes answers in prose: ask once more
+            if card:
+                break
+            try:
+                card = ai.parse_json(ai.complete(CARD_SYSTEM, text, kind="chat", max_tokens=2500, schema=card_schema(text)))
+            except ValueError:
+                log.warning("the card came back without JSON")
         if not isinstance(card, dict) or not any(card.get(k) for k in ("bars", "events", "steps", "questions", "groups")):
             return str((card or {}).get("note") or "I couldn't draw that. Give me the numbers or be more exact.")
         folder = HOME / "cards"

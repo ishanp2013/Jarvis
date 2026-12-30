@@ -1,5 +1,7 @@
 """How Jarvis talks. Each mode is a short instruction added to the system prompt; it changes tone only, never facts, tools or safety."""
 
+import re
+
 DEFAULT = "jarvis"
 
 # key: (label shown in Settings, instruction for the AI)
@@ -42,6 +44,28 @@ GOODBYES = {
 RESTARTS = {
     "toxic": "ugh fine, rebooting myself. don't miss me dumas.",
 }
+
+
+# What he says when you switch by voice.
+SWITCHED = {
+    "jarvis": "Back to my usual self.",
+    "toxic": "oh it's ON. toxic mode, ur own fault dumas.",
+}
+_WORDS = {"nice": "kind", "nicer": "kind", "savage": "toxic", "rude": "toxic", "default": "jarvis", "yourself again": "jarvis", "neutral": "normal"}
+_NAME = "|".join([*MODES, *_WORDS])
+_ASKED = re.compile(
+    rf"^(?:please |now |ok(?:ay)?,? |can you |could you )*(?:(?:be|act|go|become|turn|talk|sound)(?: back to| like)?(?: more| all)?"
+    rf"|(?:switch|change|set|go)(?: back)?(?: (?:your |the )?(?:personality|mood|tone|style|mode|voice))?(?: back)? ?(?:in)?to)(?: (?:your|the))? (?P<key>{_NAME})"
+    rf"(?: (?:mode|personality|tone))?(?: (?:from now on|again|please|now|to me|with me))*$", re.I)
+
+
+def asked(text):
+    """The personality "be toxic from now on" or "switch to kind mode" asks for, or None."""
+    m = _ASKED.match((text or "").strip().rstrip(".!?"))
+    if not m:
+        return None
+    key = m["key"].lower()
+    return _WORDS.get(key, key)
 
 
 def instruction(key):

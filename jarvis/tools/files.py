@@ -12,7 +12,10 @@ import win32com.client
 HOME = os.path.expanduser("~")
 # Opening these would run code, so Jarvis only shows them in Explorer.
 RUNNABLE = {".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".msi", ".msc", ".scr",
-            ".lnk", ".url", ".reg", ".py", ".pyw", ".jar", ".hta", ".cpl", ".appref-ms"}
+            ".lnk", ".url", ".reg", ".py", ".pyw", ".jar", ".hta", ".cpl", ".appref-ms", ".pif", ".ws", ".wsh", ".wsc", ".sct", ".scf",
+            ".inf", ".chm", ".pyz", ".pyzw", ".pyc", ".psm1", ".ps1xml", ".psc1", ".msix", ".msixbundle", ".appx", ".appxbundle",
+            ".appinstaller", ".application", ".gadget", ".msp", ".mst", ".diagcab", ".settingcontent-ms", ".library-ms", ".search-ms",
+            ".docm", ".dotm", ".xlsm", ".xltm", ".xlam", ".xll", ".pptm", ".potm", ".ppsm", ".iso", ".img", ".vhd", ".vhdx", ".rdp", ".sh"}
 _STOP = set("""a an the my me mine our your some any of about on for with from in into to and or that this these those
 file files document documents doc docs notes note called named titled where is are was it i find search look locate open show
 please can you could jarvis everything something stuff thing things which has have containing contains mentions mentioning
@@ -57,8 +60,14 @@ def parse(text):
     if not (m := _REQ.match(t)):
         return None
     words = m[1]
-    # Only file-ish requests: "my ...", or mentions files, documents, notes, a file type, or a file name with an extension.
-    if not re.search(r"\b(my|file|files|document|documents|doc|docs|notes?|pdfs?|photos?|pictures?|images?|videos?|spreadsheet|presentation|slides|folder)\b|\.\w{2,4}\b", t):
+    if re.match(r"(?:e-?mails?|mails?|inbox|gmail|outlook|messages?|chats?|calendar|tasks?|drive|whatsapp|discord|telegram|slack|notion|"
+                r"browser|history|phone|contacts?|playlists?)\b(?! (?:files?|documents?|docs?|notes?|projects?|essays?|homework|reports?|presentations?|slides))", words):
+        return None                      # "search my email for invoices": that has its own tool
+    # Only file-ish requests: ones that mention files, documents, notes, a file type, or a file name with an extension.
+    # ("my" alone isn't: "where are my keys")
+    if not re.search(r"\b(files?|documents?|docs?|notes?|pdfs?|photos?|pictures?|images?|videos?|screenshots?|recordings?|spreadsheets?|"
+                     r"presentations?|slides?|powerpoints?|folders?|essays?|reports?|homework|assignments?|worksheets?|projects?|coursework|"
+                     r"scripts?|drafts?|cv|resume|certificates?|invoices?|receipts?|downloads?|word|excel)\b|\.\w{2,4}\b", t):
         return None
     return words
 

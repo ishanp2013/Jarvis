@@ -29,6 +29,11 @@ class Specialist:
     def budget_share(self):
         return int(settings.get(f"agent_{self.name}_budget", self.budget) or 0)
 
+    def may_use(self, used, n=1):
+        """Whether n more background requests today stay inside this agent's own share. used: ai.usage()["by_agent_background"].
+        What you ask for yourself is never held back by it."""
+        return used.get(self.name, 0) + n <= self.budget_share
+
     def may(self, permission):
         return permission in self.permissions
 

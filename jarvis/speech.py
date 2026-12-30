@@ -67,11 +67,11 @@ _HALLUCINATIONS = {"", "you", "thank you.", "thanks for watching!", "thank you f
 
 # Words the speech model keeps getting wrong, fixed only where the meaning is clear ("my Android phone" stays).
 _MISHEARD = [
-    (re.compile(r"\b(?:android|and read|an read|on read)(?=\s+(?:messages?|chats?|texts?|emails?|mails?|notifications?)\b)", re.I), "unread"),
+    (re.compile(r"\b(?:(?<!open )(?<!launch )(?<!start )android|and read|an read|on read)(?=\s+(?:messages?|chats?|texts?|emails?|mails?|notifications?)\b)", re.I), "unread"),
     # "cloud" is a real word ("cloud storage", "the cloud"), so it's only fixed where someone is addressed or opened
     (re.compile(r"\bcloud(?=\s+code\b)", re.I), "Claude"),
     (re.compile(r"\b(ask|tell|open|launch|start|close|use|call|talk to|speak to|go to|switch to|message|hey|ok|okay)\s+cloud\b"
-                r"(?!\s+(?:storage|drive|backup|service|server|computing|ai|model|provider|account|sync|file|files|folder)s?\b)",
+                r"(?!\s+(?:storage|drive|backup|service|server|computing|ai|model|provider|account|sync|file|files|folder|gaming|game|save|hosting|console|function|kitchen)s?\b)",
                 re.I), r"\1 Claude"),
 ]
 _STT_HINT = ("Hey Jarvis, open Opera GX. Launch Discord. Open YouTube. Open Claude. Ask Claude to help. "
@@ -162,8 +162,8 @@ def synth_elevenlabs(text):
     key, voice = get_secret("elevenlabs_api_key"), settings["elevenlabs_voice_id"]
     if not key or not voice:
         raise RuntimeError("ElevenLabs key or voice not set")
-    r = httpx.post(
-        f"https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_22050_32",
+    r = _elevenlabs(
+        "POST", f"https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_22050_32",
         headers={"xi-api-key": key},
         json={"text": text, "model_id": settings["elevenlabs_model"],
               "voice_settings": {"stability": settings["elevenlabs_stability"],
@@ -171,9 +171,27 @@ def synth_elevenlabs(text):
                                  "style": settings["elevenlabs_style"]}},
         timeout=30,
     )
-    if r.status_code != 200:
-        raise RuntimeError(f"ElevenLabs {r.status_code}: {r.text[:150]}")
     return _decode_mp3(r.content)
+
+
+def _elevenlabs(method, url, **kw):
+    """One request to ElevenLabs. Whatever goes wrong is said in plain words."""
+    try:
+        r = httpx.request(method, url, **kw)
+    except httpx.HTTPError:
+        raise RuntimeError("I can't reach ElevenLabs. Check your internet connection.") from None
+    if r.status_code == 200:
+        return r
+    said = r.text.lower()
+    if "quota" in said or r.status_code == 402:
+        raise RuntimeError("Your ElevenLabs credits are used up for now.")
+    if "missing_permissions" in said:
+        raise RuntimeError("Your ElevenLabs key isn't allowed to do that. Give it access to Text to Speech, Voices and User on elevenlabs.io.")
+    raise RuntimeError({401: "ElevenLabs didn't accept your key. Check it and save it again.",
+                        403: "ElevenLabs didn't accept your key. Check it and save it again.",
+                        404: "ElevenLabs doesn't know that voice. Pick another one.",
+                        429: "ElevenLabs is busy. Try again in a moment."}.get(
+                            r.status_code, f"ElevenLabs isn't working right now (error {r.status_code})."))
 
 
 _FISH_ID = re.compile(r"\b([0-9a-f]{32})\b", re.I)
@@ -211,10 +229,11 @@ def synth_windows(text):
 
     pythoncom.CoInitialize()
     try:
-        path = os.path.join(tempfile.gettempdir(), "jarvis_sapi.wav")
+        fd, path = tempfile.mkstemp(prefix="jarvis_sapi_", suffix=".wav")      # its own file: two can speak at once
+        os.close(fd)
         voice = win32com.client.Dispatch("SAPI.SpVoice")
         for v in voice.GetVoices():
-            if "en-gb" in v.GetAttribute("Language").lower() or "George" in v.GetDescription():
+            if "809" in v.GetAttribute("Language").split(";") or "George" in v.GetDescription():
                 voice.Voice = v
                 break
         stream = win32com.client.Dispatch("SAPI.SpFileStream")
@@ -224,7 +243,10 @@ def synth_windows(text):
         stream.Close()
     finally:
         pythoncom.CoUninitialize()
-    d = miniaudio.decode_file(path, output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1, sample_rate=24000)
+    try:
+        d = miniaudio.decode_file(path, output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1, sample_rate=24000)
+    finally:
+        os.remove(path)
     return _trim(np.frombuffer(d.samples, dtype=np.int16), 24000), 24000
 
 
@@ -285,17 +307,19 @@ def synth_kokoro(text):
 PROVIDERS = {"elevenlabs": synth_elevenlabs, "fish": synth_fish, "edge": synth_edge, "windows": synth_windows, "kokoro": synth_kokoro}
 
 
+def _elevenlabs_key():
+    if not (key := get_secret("elevenlabs_api_key")):
+        raise RuntimeError("Save your ElevenLabs key first.")
+    return key
+
+
 def elevenlabs_voices():
-    key = get_secret("elevenlabs_api_key")
-    r = httpx.get("https://api.elevenlabs.io/v1/voices", headers={"xi-api-key": key}, timeout=15)
-    r.raise_for_status()
+    r = _elevenlabs("GET", "https://api.elevenlabs.io/v1/voices", headers={"xi-api-key": _elevenlabs_key()}, timeout=15)
     return [{"id": v["voice_id"], "name": v["name"], "labels": v.get("labels", {})} for v in r.json()["voices"]]
 
 
 def elevenlabs_usage():
-    key = get_secret("elevenlabs_api_key")
-    r = httpx.get("https://api.elevenlabs.io/v1/user/subscription", headers={"xi-api-key": key}, timeout=15)
-    r.raise_for_status()
+    r = _elevenlabs("GET", "https://api.elevenlabs.io/v1/user/subscription", headers={"xi-api-key": _elevenlabs_key()}, timeout=15)
     j = r.json()
     return {"tier": j.get("tier"), "used": j.get("character_count"), "limit": j.get("character_limit")}
 
@@ -365,6 +389,7 @@ class Speaker:
         self._gen = 0
         self._speaking = threading.Event()
         self._lock = threading.Lock()
+        self._resting, self._warned = {}, {}      # voices that just failed: (name, its key and voice) -> until when; when you were told
 
     @property
     def speaking(self):
@@ -373,52 +398,79 @@ class Speaker:
     def stop(self):
         with self._lock:
             self._gen += 1
+            gen = self._gen
         sd.stop()
         self._speaking.clear()
+        return gen
 
     def say(self, text, block=False):
         """Speak text. text may also be an iterable of sentences that is still being written (a
         SentenceStream): speaking starts with the first sentence."""
-        self.stop()
-        gen = self._gen
+        gen = self.stop()
         t = threading.Thread(target=self._run, args=(text, gen), daemon=True)
         t.start()
         if block:
             t.join()
 
     def _synth(self, sentence):
+        if not re.search(r"\w", sentence):
+            return None      # only punctuation: nothing to say
         # the chosen voice first; if it fails, the offline neural voice is tried before Edge's online one
-        order = [settings["tts_provider"]] + [p for p in ("kokoro", "edge", "windows") if p != settings["tts_provider"]]
-        for name in order:
+        chosen = settings["tts_provider"]
+        order = [chosen] + [p for p in ("kokoro", "edge", "windows") if p != chosen and (p != "kokoro" or kokoro_ready())]
+        ids = {n: (n, get_secret(f"{n}_api_key"), settings.get(f"{n}_voice_id")) if n in ("elevenlabs", "fish") else (n,) for n in order}
+        rested = [n for n in order if self._resting.get(ids[n], 0) > time.time()]      # it failed a moment ago: not again for every sentence
+        for name in [n for n in order if n not in rested] + rested:
             try:
-                return PROVIDERS[name](sentence)
+                out = PROVIDERS[name](sentence)
+                self._resting.pop(ids[name], None)
+                return out
             except Exception as e:
                 log.warning("TTS %s failed: %s", name, e)
-                self.on_error(f"Voice '{name}' failed, falling back: {str(e)[:120]}")
+                self._resting[ids[name]] = time.time() + 60
+                if time.time() - self._warned.get(ids[name], 0) > 600:
+                    self._warned[ids[name]] = time.time()
+                    self.on_error(f"Voice '{name}' failed, falling back: {str(e)[:120]}")
         return None
 
     def _run(self, text, gen):
         q = queue.Queue(maxsize=2)
 
+        def hand_over(item):
+            while gen == self._gen:      # after stop() nobody takes it any more
+                try:
+                    return q.put(item, timeout=0.2)
+                except queue.Full:
+                    pass
+
         def produce():
             for s in (_sentences(text) if isinstance(text, str) else text):
                 if gen != self._gen:
                     break
-                q.put(self._synth(s))
-            q.put(StopIteration)
+                hand_over(self._synth(s))
+            hand_over(StopIteration)
 
+        with self._lock:
+            if gen != self._gen:
+                return
+            self._speaking.set()
         threading.Thread(target=produce, daemon=True).start()
-        self._speaking.set()
         self.on_state(True)
         try:
             while gen == self._gen:
-                item = q.get()
+                try:
+                    item = q.get(timeout=0.2)
+                except queue.Empty:
+                    continue
                 if item is StopIteration:
                     break
-                if item is None or gen != self._gen:
+                if item is None:
                     continue
                 audio, rate = item
-                sd.play((audio * float(settings["tts_volume"])).astype(np.int16), rate)
+                with self._lock:
+                    if gen != self._gen:
+                        break
+                    sd.play((audio * float(settings["tts_volume"])).astype(np.int16), rate)
                 started = time.time()
                 # wait in small steps so stop() takes effect within ~50 ms, reporting loudness for the orb
                 stream = sd.get_stream()

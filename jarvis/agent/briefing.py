@@ -8,9 +8,11 @@ import datetime as dt
 import os
 import time
 
+from ..config import settings
 from . import dates
 
-SOURCE_NAMES = {"gmail": "email", "outlook": "email", "classroom": "Classroom post", "phone": "message", "discord": "Discord message"}
+SOURCE_NAMES = {"gmail": "email", "outlook": "email", "classroom": "Classroom post", "phone": "message", "whatsapp": "WhatsApp message", "discord": "Discord message"}
+OLD = 7      # tasks overdue for longer than this stay on the Tasks tab, but no longer lead every briefing
 
 
 def _plural(n, word):
@@ -26,7 +28,7 @@ def compose(store, agent, worker=None, since=None, calendar=None, pending=0, now
 
     # messages and emails
     emails = [i for i in items if i["source"] in ("gmail", "outlook")]
-    messages = [i for i in items if i["source"] in ("phone", "discord")]
+    messages = [i for i in items if i["source"] in ("phone", "discord", "whatsapp")]
     school = [i for i in items if i["school"]]
     important = [i for i in school if (i["importance"] or 0) >= 4 or i["category"] in ("assignment", "test")]
     announcements = [i for i in school if i["category"] == "announcement"]
@@ -36,7 +38,10 @@ def compose(store, agent, worker=None, since=None, calendar=None, pending=0, now
     open_tasks = agent.task_list()
     new_tasks = [t for t in open_tasks if (t["created"] or 0) >= since and t["source"] != "you"]
     due_soon = [t for t in open_tasks if (d := dates.as_date(t["due"])) and 0 <= (d - today).days <= 2]
-    overdue = [t for t in open_tasks if (d := dates.as_date(t["due"])) and (d - today).days < 0]
+    late = [t for t in open_tasks if (d := dates.as_date(t["due"])) and (d - today).days < 0]
+    overdue = [t for t in late if (dates.as_date(t["due"]) - today).days >= -OLD]
+    old = [t for t in late if t not in overdue]
+    open_tasks = [t for t in open_tasks if t not in old] + old
     done = [t for t in store.tasks(("done",)) if (t["updated"] or 0) >= since]
 
     # what Jarvis did
@@ -62,13 +67,15 @@ def compose(store, agent, worker=None, since=None, calendar=None, pending=0, now
         "messages": {"emails": len(emails), "messages": len(messages), "school": len(school),
                      "important": [{"summary": i["summary"] or i["title"], "from": i["sender"], "source": i["source"]} for i in important[:6]],
                      "announcements": [i["summary"] or i["title"] for i in announcements[:4]],
-                     "needs_reply": [{"summary": i["summary"] or i["title"], "from": i["sender"]} for i in replies[:5]]},
+                     "needs_reply": [{"summary": i["summary"] or i["title"], "from": i["sender"]} for i in replies[:5]], "reply_count": len(replies)},
         "tasks": {"new": [_t(t) for t in new_tasks[:6]], "due_soon": [_t(t) for t in due_soon[:6]],
                   "overdue": [_t(t) for t in overdue[:6]], "open": len(open_tasks), "done": [t["title"] for t in done[:6]],
+                  "new_count": len(new_tasks), "overdue_count": len(overdue), "old_overdue": len(old),
                   "top": [_t(t) for t in open_tasks[:6]]},
         "agent": {"checks": len(checks), "analysed": sum(1 for i in school if i["category"]),
                   "files": [{"title": j["title"], "file": os.path.basename(j["result_path"]), "id": j["id"]} for j in made[:5]],
                   "failed": [j["title"] for j in failed[:3]], "waiting": len(waiting), "problems": problems,
+                  "fix": list(dict.fromkeys((settings.get("agent_told") or {}).values()))[:3],
                   "approvals": pending},
         "schedule": {"today": [_e(e) for e in ev_today[:6]], "tomorrow": [_e(e) for e in ev_tomorrow[:6]],
                      "due_tomorrow": [t["title"] for t in due_tomorrow[:4]], "calendar_error": cal_error},
@@ -80,6 +87,10 @@ def compose(store, agent, worker=None, since=None, calendar=None, pending=0, now
 
 def _t(t):
     return {"id": t["id"], "title": t["title"], "due": t["due_text"] if "due_text" in t else dates.say(t["due"]), "kind": t["kind"]}
+
+
+def _due(t):
+    return t["due"] if t["due"].startswith(("overdue", "no due")) else f"due {t['due']}"
 
 
 def _e(e):
@@ -98,18 +109,18 @@ def _speak(s, since, now):
         parts.append("You received " + " and ".join(counts) + ".")
     t = s["tasks"]
     for task in t["new"][:2]:
-        parts.append(f"New: {task['title']}, due {task['due']}.")
-    if len(t["new"]) > 2:
-        parts.append(f"And {len(t['new']) - 2} more new tasks.")
+        parts.append(f"New: {task['title']}, {_due(task)}.")
+    if t["new_count"] > 2:
+        parts.append(f"And {_plural(t['new_count'] - 2, 'more new task')}.")
     for f in s["agent"]["files"][:2]:
         parts.append(f"I've prepared {f['title']} and saved it in your School Projects folder.")
     due = [x for x in t["due_soon"] if x["title"] not in {n["title"] for n in t["new"]}]
     if due:
         parts.append("Coming up: " + "; ".join(f"{x['title']}, {x['due']}" for x in due[:3]) + ".")
     if t["overdue"]:
-        parts.append(f"{_plural(len(t['overdue']), 'task')} overdue, starting with {t['overdue'][0]['title']}.")
+        parts.append(f"{_plural(t['overdue_count'], 'task')} overdue, starting with {t['overdue'][0]['title']}.")
     if m["needs_reply"]:
-        parts.append(f"{_plural(len(m['needs_reply']), 'message')} need{'s' if len(m['needs_reply']) == 1 else ''} your reply.")
+        parts.append(f"{_plural(m['reply_count'], 'message')} need{'s' if m['reply_count'] == 1 else ''} your reply.")
     if s["agent"]["approvals"]:
         parts.append(f"{_plural(s['agent']['approvals'], 'item')} {'is' if s['agent']['approvals'] == 1 else 'are'} waiting for your approval.")
     if s["agent"]["failed"]:
@@ -121,7 +132,9 @@ def _speak(s, since, now):
     if sc["tomorrow"]:
         parts.append(f"Tomorrow you have {sc['tomorrow'][0]['subject']}" +
                      (f" and {_plural(len(sc['tomorrow']) - 1, 'other event')}." if len(sc["tomorrow"]) > 1 else "."))
-    if len(parts) == 1:
+    fresh = len(parts) > 1
+    parts += s["agent"]["fix"]
+    if not fresh:
         parts.append("Nothing new since you left, and nothing urgent." if t["open"] == 0 else
-                     f"Nothing new. You have {_plural(t['open'], 'open task')}, the next being {t['top'][0]['title']}, due {t['top'][0]['due']}.")
+                     f"Nothing new. You have {_plural(t['open'], 'open task')}, the next being {t['top'][0]['title']}, {_due(t['top'][0])}.")
     return " ".join(parts)

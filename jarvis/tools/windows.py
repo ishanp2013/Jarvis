@@ -25,7 +25,13 @@ ALIASES = {
     "whatsapp": "whatsapp", "file explorer": "explorer", "explorer": "explorer", "vs code": "code",
     "visual studio code": "code", "notepad": "notepad", "calculator": "calculatorapp",
     "task manager": "taskmgr", "settings": "systemsettings", "steam": "steam",
+    "word": "winword", "microsoft word": "winword", "excel": "excel", "microsoft excel": "excel", "powerpoint": "powerpnt",
+    "power point": "powerpnt", "microsoft powerpoint": "powerpnt", "onenote": "onenote", "paint": "mspaint", "teams": "ms-teams",
+    "microsoft teams": "ms-teams", "terminal": "windowsterminal", "command prompt": "cmd", "microsoft edge": "msedge",
+    "photoshop": "photoshop", "firefox": "firefox", "brave": "brave", "telegram": "telegram",
 }
+# Not the name of an app: "close it" must never match a title with "it" in it.
+_NOT_APPS = {"", "it", "this", "that", "them", "these", "those", "everything", "all", "app", "apps", "window", "windows", "the", "a", "my", "one"}
 # Executables we never close, whatever the user says.
 PROTECTED = {"explorer", "csrss", "winlogon", "lsass", "services", "svchost", "dwm", "python", "pythonw",
              "msedgewebview2", "system", "smss", "wininit"}
@@ -38,8 +44,8 @@ def start_apps():
     if time.time() - _apps_cache["t"] < 600 and _apps_cache["apps"]:
         return _apps_cache["apps"]
     out = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", "Get-StartApps | ConvertTo-Json -Compress"],
-        capture_output=True, text=True, timeout=30, creationflags=CREATE_NO_WINDOW,
+        ["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -Compress @(Get-StartApps)"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=CREATE_NO_WINDOW,
     ).stdout
     try:
         apps = [{"name": a["Name"], "appid": a["AppID"]} for a in json.loads(out)]
@@ -49,8 +55,11 @@ def start_apps():
     return apps
 
 
-def _best(name, choices, cutoff=0.6):
+def _best(name, choices, cutoff=0.85):
+    """The app that is meant: its name, part of its name, or a slip in spelling it. Merely similar (Teams, Steam) isn't enough."""
     name = name.lower().strip()
+    if not name:
+        return None
     lowered = {c.lower(): c for c in choices}
     if name in lowered:
         return lowered[name]
@@ -79,7 +88,8 @@ def chrome_profiles():
         cache = json.loads(state.read_text(encoding="utf-8"))["profile"]["info_cache"]
     except (OSError, ValueError, KeyError, TypeError):
         return found
-    for folder, info in sorted(cache.items(), key=lambda kv: (kv[0] != "Default", kv[0])):
+    # a profile that is signed in goes before one that isn't
+    for folder, info in sorted(cache.items(), key=lambda kv: (not (kv[1].get("user_name") or kv[1].get("hosted_domain")), kv[0] != "Default", kv[0])):
         kind = "school" if info.get("hosted_domain") not in (None, "", "NO_HOSTED_DOMAIN") else "personal"
         found.setdefault(kind, folder)
     return found
@@ -102,7 +112,9 @@ def browser_command(url=None, about=""):
     cmd = [b]
     if Path(b).name.lower() == "chrome.exe":
         profiles = chrome_profiles()
-        if folder := profiles.get(account_for(f"{about} {url or ''}")) or profiles.get("personal"):
+        # of the address only the site counts: a search for "school of rock" isn't for school
+        site = urllib.parse.urlsplit(url or "").hostname or ""
+        if folder := profiles.get(account_for(f"{about} {site}")) or profiles.get("personal"):
             cmd.append(f"--profile-directory={folder}")
     return cmd + ([url] if url else [])
 
@@ -163,13 +175,21 @@ def _windows():
     return found
 
 
-def find_windows(name):
+def _titled(title, words):
+    return bool(re.search(rf"(?<!\w){re.escape(words)}(?!\w)", title.lower()))
+
+
+def find_windows(name, strict=False):
+    """The windows of an app. When no program has that name, windows with it in their title (a website in a tab, say).
+    strict: only when it's the app's own part of the title ("Essay - Word"), so closing "youtube" can't close a whole browser."""
     n = name.lower().strip()
+    if n in _NOT_APPS:
+        return []
     stem = ALIASES.get(n, n.replace(" ", ""))
     wins = _windows()
-    hits = [w for w in wins if w[2] == stem or w[2].startswith(stem)]
-    if not hits:
-        hits = [w for w in wins if n in w[1].lower()]
+    hits = [w for w in wins if w[2] in (stem, n)] or [w for w in wins if w[2].startswith(stem)]
+    if not hits and n not in ALIASES:
+        hits = [w for w in wins if _titled(re.split(r"\s[-\u2013\u2014|]\s", w[1])[-1] if strict else w[1], n)]
     return hits
 
 
@@ -201,7 +221,7 @@ def switch_to(name):
 
 def close_target(name):
     """Describe what closing `name` would affect, without doing it (for the confirmation card)."""
-    hits = [w for w in find_windows(name) if w[2] not in PROTECTED]
+    hits = [w for w in find_windows(name, strict=True) if w[2] not in PROTECTED]
     return hits
 
 
@@ -286,8 +306,8 @@ def cancel_power():
 def save_screenshot():
     """Saves the current screen to Pictures\\Screenshots and returns the path."""
     import datetime as dt
-    from . import screen
-    folder = Path(os.path.expanduser("~")) / "Pictures" / "Screenshots"
+    from . import screen, system
+    folder = system._known_folder("Pictures") / "Screenshots"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / dt.datetime.now().strftime("Jarvis %Y-%m-%d %H-%M-%S.png")
     path.write_bytes(screen.capture(max_width=10000))

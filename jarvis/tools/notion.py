@@ -6,6 +6,7 @@ import re
 
 import httpx
 
+from . import net
 from ..config import get_secret, settings
 
 API = "https://api.notion.com/v1"
@@ -19,15 +20,17 @@ def _req(method, path, **kw):
     token = get_secret("notion_token")
     if not token:
         raise RuntimeError("Notion isn't connected. Add an integration token under Connections.")
-    r = httpx.request(method, API + path, timeout=20, headers={
-        "Authorization": f"Bearer {token}", "Notion-Version": "2022-06-28", "Content-Type": "application/json"}, **kw)
+    with net.reach("Notion"):
+        r = httpx.request(method, API + path, timeout=20, headers={
+            "Authorization": f"Bearer {token}", "Notion-Version": "2022-06-28", "Content-Type": "application/json"}, **kw)
     if r.status_code >= 400:
-        try:
-            msg = r.json().get("message", "")
-        except ValueError:
-            msg = r.text[:150]
+        msg = net.body(r, "Notion").get("message", "")
+        if r.status_code == 401:
+            raise RuntimeError("Notion doesn't accept your token any more. Paste a new one under Connections, Notion.")
+        if r.status_code == 429:
+            raise RuntimeError("Notion is asking me to slow down. Try again in a minute.")
         raise RuntimeError(f"Notion error {r.status_code}: {msg}")
-    return r.json()
+    return net.body(r, "Notion")
 
 
 def whoami():
@@ -67,14 +70,39 @@ def _text(block):
 
 def read_page(page_id, max_chars=6000):
     page = _req("GET", f"/pages/{page_id}")
-    blocks = _req("GET", f"/blocks/{page_id}/children", params={"page_size": 100}).get("results", [])
-    body = "\n".join(t for t in (_text(b) for b in blocks) if t)
+    body, more = "", {}
+    while len(body) < max_chars:
+        res = _req("GET", f"/blocks/{page_id}/children", params={"page_size": 100, **more})
+        body += "".join(t + "\n" for t in (_text(b) for b in res.get("results", [])) if t)
+        if not res.get("has_more"):
+            break
+        more = {"start_cursor": res["next_cursor"]}
+    body = body.strip()
     return {"title": _title(page), "url": page.get("url", ""), "text": body[:max_chars]}
 
 
 def _para(text):
     return {"object": "block", "type": "paragraph",
-            "paragraph": {"rich_text": [{"type": "text", "text": {"content": text[:1900]}}]}}
+            "paragraph": {"rich_text": [{"type": "text", "text": {"content": text}}]}}
+
+
+def _paras(text):
+    """The text as paragraphs of at most 1,900 characters (Notion's limit is 2,000), split between words, nothing left out."""
+    out = []
+    for p in text.split("\n\n"):
+        while len(p) > 1900:
+            cut = p.rfind(" ", 1000, 1900)
+            cut = cut if cut > 0 else 1900
+            out.append(p[:cut])
+            p = p[cut:].lstrip()
+        if p.strip():
+            out.append(p)
+    return [_para(p) for p in out]
+
+
+def _append(block, paras):
+    for i in range(0, len(paras), 100):      # Notion takes 100 at a time
+        _req("PATCH", f"/blocks/{block}/children", json={"children": paras[i:i + 100]})
 
 
 def add_note(text, title=""):
@@ -88,10 +116,12 @@ def add_note(text, title=""):
         if not pages:
             raise RuntimeError("Share at least one Notion page with your Jarvis integration first.")
         parent = pages[0]["id"]
+    paras = _paras(text)
     if title:
         page = _req("POST", "/pages", json={"parent": {"page_id": parent},
                                             "properties": {"title": {"title": [{"text": {"content": title[:200]}}]}},
-                                            "children": [_para(p) for p in text.split("\n\n") if p.strip()][:50]})
+                                            "children": paras[:100]})
+        _append(page.get("id"), paras[100:])
         return f"Created the Notion page \"{title}\"."
-    _req("PATCH", f"/blocks/{parent}/children", json={"children": [_para(text)]})
+    _append(parent, paras)
     return "Added that to Notion."

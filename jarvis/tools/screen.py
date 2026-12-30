@@ -1,4 +1,4 @@
-"""Screenshots (for "what's on my screen?") and the clipboard. Pure pywin32 + numpy: no extra installs.
+"""Screenshots (for "what's on my screen?") and the clipboard.
 
 A screenshot is taken only when you ask about your screen, is never saved to disk, and goes only to
 the AI model you chose in Settings."""
@@ -12,6 +12,7 @@ import win32clipboard
 import win32con
 import win32gui
 import win32ui
+from PIL import Image
 
 
 def capture(max_width=1600, region=None):
@@ -48,11 +49,15 @@ def _capture(max_width, region):
         sdc.DeleteDC()
         win32gui.ReleaseDC(desk, src)
     rgb = raw[:, :, 2::-1]  # BGRA -> RGB
-    step = max(1, -(-w // max_width))
-    if step > 1:  # box-average down so text stays readable
-        hh, ww = (h // step) * step, (w // step) * step
-        rgb = rgb[:hh, :ww].reshape(hh // step, step, ww // step, step, 3).mean(axis=(1, 3)).astype(np.uint8)
-    return png(np.ascontiguousarray(rgb))
+    return png(shrink(np.ascontiguousarray(rgb), max_width / w))
+
+
+def shrink(picture, share):
+    """The picture made smaller by `share` (0.5 = half as wide), smoothly, so text stays readable. Never made bigger."""
+    if share >= 1:
+        return picture
+    h, w = picture.shape[:2]
+    return np.asarray(Image.fromarray(picture).resize((max(1, round(w * share)), max(1, round(h * share))), Image.LANCZOS))
 
 
 def png(rgb):

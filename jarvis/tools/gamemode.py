@@ -14,7 +14,10 @@ from . import games
 QUNS_BUSY, QUNS_D3D_FULLSCREEN, QUNS_PRESENTATION = 2, 3, 4
 NOT_GAMES = {"opera.exe", "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "vlc.exe", "spotify.exe",
              "explorer.exe", "powerpnt.exe", "applicationframehost.exe", "python.exe", "pythonw.exe", "discord.exe",
-             "whatsapp.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "steam.exe"}
+             "whatsapp.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "steam.exe", "battle.net.exe",
+             "battle.net launcher.exe", "agent.exe", "riotclientservices.exe", "riotclientux.exe", "riotclientuxrender.exe",
+             "riot client.exe", "riotclientcrashhandler.exe", "leagueclientux.exe", "leagueclient.exe", "leagueclientuxrender.exe",
+             "ubisoftconnect.exe", "upc.exe", "eadesktop.exe", "ealauncher.exe", "ealaunchhelper.exe"}
 GAME_DIR_HINTS = ("\\steamapps\\common\\", "\\epic games\\", "\\riot games\\", "\\xboxgames\\", "\\ea games\\",
                   "\\ubisoft game launcher\\games\\", "\\battle.net\\")
 

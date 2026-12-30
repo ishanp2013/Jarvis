@@ -16,7 +16,7 @@ $('#moods').addEventListener('click', e => { const b = e.target.closest('button'
 export const WHO = [
   ['Scholar', 'Looks after school. Reads new assignments, works out the real due dates and keeps your task list.', '“What’s due this week?”'],
   ['Forge', 'Makes the files. Presentations, documents, revision sheets, spreadsheets and small games.', '“Make a revision sheet for quadratics.”'],
-  ['Herald', 'Handles messages and email. He’s the only one who can send anything, and the code makes sure of it.', '“Has Sam replied on WhatsApp?”'],
+  ['Herald', 'Handles messages and email. He’s the only one with the tools to send them, and he checks with you unless you asked for it.', '“Has Sam replied on WhatsApp?”'],
   ['Operator', 'Runs the laptop and your phone. Apps, windows, files, music and settings.', '“Notepad on the left, Chrome on the right.”'],
   ['Scout', 'Does the research. Searches the web before answering, and tells you where it came from.', '“Search for the newest Python version.”'],
 ];

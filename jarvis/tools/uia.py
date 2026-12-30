@@ -12,7 +12,10 @@ from . import windows as win
 
 # Buttons whose press could send, buy, delete or change something: Jarvis asks first (on-screen button only).
 RISKY = re.compile(r"\b(send|post|publish|submit|delete|remove|erase|discard|uninstall|format|buy|purchase|pay|order|checkout|"
-                   r"transfer|confirm|accept|agree|allow|grant|sign out|log ?out|reset|clear|empty|overwrite|replace all|block|report)\b", re.I)
+                   r"transfer|confirm|accept|agree|allow|grant|sign out|log ?(?:out|off)|reset|clear|empty|overwrite|replace all|block|report|"
+                   r"(?:turn|hand) in|check ?out|don['\u2019]?t save|(?:un)?subscribe|donate|move to (?:the )?(?:recycle )?(?:bin|trash)|"
+                   r"unfriend|deactivate|withdraw|book now|place (?:an |your |the )?(?:bid|order))\b|^yes\b|"
+                   r"^(?:(?:video |voice )?call(?: now| back)?|share(?: now)?|leave(?: (?:the )?(?:group|server|meeting|chat|call|channel|page|site)\b.*)?)$", re.I)
 
 # Control types worth pressing: button, checkbox, hyperlink, list item, menu item, radio, tab, split button, tree item, menu bar item
 _TYPES = {50000, 50002, 50005, 50007, 50011, 50013, 50019, 50024, 50031, 50010}
@@ -78,7 +81,7 @@ def find(hwnd, wanted):
         if hits:
             return items[hits[0]]
     close = difflib.get_close_matches(w, names, n=1, cutoff=0.75)
-    return items[names.index(close[0])] if close else None
+    return items[names.index(close[0])] if close and not RISKY.search(close[0]) else None
 
 
 def _press(e):
@@ -111,4 +114,7 @@ def press(name, app):
     if isinstance(found, str):
         return found
     _, (label, _, e) = found
+    if RISKY.search(label) and not RISKY.search(name):      # "place" found "Place order": the name asked for said nothing of that
+        return f"The button I found in {app} is '{label}', which could send, buy, delete or change something, so I didn't press it. " \
+               f"Say press {label} in {app} if that's the one."
     return f"Pressed {label} in {app}." if _press(e) else f"Found {label} in {app}, but it wouldn't press."

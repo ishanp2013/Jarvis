@@ -19,13 +19,21 @@ import uuid
 
 import httpx
 
-from . import ai, background, computer, extras, eyes, personality, phonelink, presence, preview, providers, team
+from . import ai, background, computer, extras, eyes, focus, personality, phonelink, presence, preview, providers, team
 from .config import get_secret, settings
-from .tools import (builder, claudecode, codefiles, discord, files, games, github, google, home, layout, microsoft, notion, outlook_classic, routines,
+from .tools import (builder, claudecode, codefiles, discord, files, games, github, google, home, layout, microsoft, net, notion, outlook_classic, routines,
                     phone, places, screen, slack, smalltalk, spotify, system, telegram, uia, vacuum, weather, web, whatsapp, youtube)
 from .tools import windows as win
 
 log = logging.getLogger("brain")
+
+
+def _not_connected(text):
+    """The error when no account can be used: an ended sign-in needs renewing, which isn't the same as never having connected."""
+    for service, name in ((microsoft, "Microsoft"), (google, "Google")):
+        if service.expired():
+            return RuntimeError(f"Your {name} sign-in has expired. Sign in again under Connections, {name}.")
+    return RuntimeError(text)
 
 
 def mail():
@@ -35,7 +43,7 @@ def mail():
         return outlook_classic
     if google.connected():
         return google
-    raise RuntimeError("No email account is connected. Connect Outlook or Gmail in Connections.")
+    raise _not_connected("No email account is connected. Connect Outlook or Gmail in Connections.")
 
 
 def calendar():
@@ -45,7 +53,15 @@ def calendar():
         return outlook_classic
     if google.connected():
         return google
-    raise RuntimeError("No calendar is connected. Connect Outlook or Google in Connections.")
+    raise _not_connected("No calendar is connected. Connect Outlook or Google in Connections.")
+
+
+def add_event(subject, start, end=None, location=""):
+    """A new event in the first connected calendar that takes one (classic Outlook can only be read)."""
+    for service in (microsoft, google):
+        if service.connected():
+            return service.create_event(subject, start, end, location)
+    raise _not_connected("Adding events needs Outlook or Google connected in Connections.")
 
 
 def todo():
@@ -53,7 +69,7 @@ def todo():
         return microsoft
     if google.connected():
         return google
-    raise RuntimeError("Tasks need Microsoft To Do or Google Tasks connected in Connections.")
+    raise _not_connected("Tasks need Microsoft To Do or Google Tasks connected in Connections.")
 
 
 # ------------------------------------------------------------------ tool registry
@@ -99,11 +115,19 @@ def t_find_files(query):
     return files.find(query)
 
 
+def risky_button(name, app):
+    """The button's full label when pressing it could send, buy or change something ("place" can mean "Place order"), else ''."""
+    if uia.RISKY.search(name):
+        return name
+    found = uia.locate(name, app)
+    return found[1][0] if not isinstance(found, str) and uia.RISKY.search(found[1][0]) else ""
+
+
 @tool("press_button", "Press a button, tab, link or menu item inside an open app (UI Automation, no mouse). "
       "For anything that sends, deletes, buys or confirms, use press_risky_button instead.",
       {"name": ("string", "the button's label"), "app": ("string", "app name")}, ["name", "app"])
 def t_press(name, app):
-    if uia.RISKY.search(name):
+    if risky_button(name, app):
         return {"error": "That button could send, delete or change something; use press_risky_button so the user approves it."}
     return uia.press(name, app)
 
@@ -207,7 +231,7 @@ def t_events(days=7):
       {"subject": ("string", "title"), "start": ("string", "local ISO datetime e.g. 2026-11-04T15:00"),
        "end": ("string", "optional local ISO end"), "location": ("string", "optional")}, ["subject", "start"], approval="voice")
 def t_add_event(subject, start, end=None, location=""):
-    return microsoft.create_event(subject, start, end, location)
+    return add_event(subject, start, end, location)
 
 
 @tool("tasks_list", "Open tasks in Microsoft To Do")
@@ -248,6 +272,8 @@ def t_discord_open_chat(friend, message=None):
 @tool("whatsapp_send", "Send a WhatsApp message to a saved contact through the WhatsApp desktop app",
       {"name": ("string", "contact name"), "text": ("string", "message")}, ["name", "text"], approval="button")
 def t_whatsapp_send(name, text):
+    if A_THING.match(text.strip()):
+        return {"error": f"'{text}' is something to attach, not a message, and this tool only sends words. Nothing was sent."}
     return whatsapp.send_to(name, text)
 
 
@@ -412,7 +438,7 @@ def t_slack_post(channel, text):
 
 @tool("telegram_messages", "Recent messages people sent to the user's Telegram bot")
 def t_tg_read():
-    return telegram.updates()
+    return telegram.updates(20)
 
 
 @tool("telegram_send", "Send a Telegram message from the user's bot to someone who has messaged the bot before",
@@ -462,7 +488,9 @@ def t_phone_ring():
 def t_phone_open(what):
     if reply := phone.open_app(what):
         return reply
-    dev = phone.open_url(what)
+    if not DOMAIN.search(what.lower()) and "://" not in what:
+        return {"error": f"There's no link that opens {what} on the phone, so nothing was opened. Only well-known apps and websites work."}
+    dev = phone.open_url(what if "://" in what else what.replace(" ", ""))
     return f"Opened {what} on {dev['name']}."
 
 
@@ -483,7 +511,7 @@ def t_my_task_add(title, due=""):
     from .agent import dates
     if not _AGENT[0]:
         return {"error": "not available"}
-    d = dates.parse(due) if due else None
+    d = read_date(due)
     _AGENT[0].store.add_task(title, due=d, source="you")
     return f"Added {title}" + (f", due {dates.say(d)}." if d else ".")
 
@@ -636,7 +664,17 @@ def t_game_mode(on):
 
 PERSONAL_TOOLS = {n for n in TOOLS if n.startswith(("email_", "calendar_", "task", "discord_", "gmail_", "gcal_", "gtask",
                                                     "github_", "notion_", "drive_", "slack_", "telegram_", "phone_notif",
-                                                    "whatsapp_chats", "whatsapp_read_chat"))}
+                                                    "whatsapp_chats", "whatsapp_read_chat", "clipboard_read", "list_folder",
+                                                    "look_at_screen", "my_tasks", "my_task_done"))}
+# In private mode these still run, but what they found is shown to you and not to an online AI.
+HUSHED_TOOLS = {"find_files", "run_command"}
+# Tools that only look: a request that used nothing else may be tried again on a backup AI model.
+READ_ONLY = {"running_apps", "system_info", "web_search", "web_news", "places_search", "read_webpage", "email_unread", "email_search",
+             "email_read", "calendar_upcoming", "tasks_list", "my_tasks", "discord_channels", "discord_read", "whatsapp_chats",
+             "github_notifications", "github_my_work", "github_repos", "github_repo_info", "weather", "games_installed", "look_at_screen",
+             "clipboard_read", "notion_search", "notion_read", "drive_search", "drive_read", "slack_channels", "slack_read",
+             "telegram_messages", "home_devices", "vacuum_status", "phone_notifications", "list_folder"}
+PRIVATE_MARK = "\u2063"      # an invisible character after answers kept in the chat that an online AI must not be sent later
 # Sends that skip the card when confirmations are off and the user's own words asked to send something.
 SEND_TOOLS = {"email_compose", "email_reply", "discord_post", "whatsapp_send", "github_create_issue", "slack_post",
               "telegram_send"}
@@ -645,7 +683,9 @@ SCREEN_ASK = re.compile(r"\b(screen|window|this|that|see|look|showing|error|page
 SCREEN_RE = re.compile(r"^(?:what(?:'s| is) (?:on|showing on) (?:my |the )?screen|(?:look at|read|check) (?:my |the )?screen"
                        r"|what am i looking at|can you see (?:this|my screen)|(?:explain|read|describe|summari[sz]e|translate|"
                        r"fix|solve|what(?:'s| is| does)) (?:this|the|my) (?:error|screen|window|page|message|code|question|chart"
-                       r"|problem|image)(?: (?:mean|say|on (?:my |the )?screen))?)(.*)$")
+                       r"|problem|image)(?: (?:mean|say|on (?:my |the )?screen))?)\b(.*)$")
+# "this error in chrome" is on the screen; "the problem with communism" and "translate this message to French: hello" aren't.
+SCREEN_REST = re.compile(r"^\W*$|^,? ?(?:please|for me|to me|here|now|on|in (?:this|my|front|chrome|word|excel)\b|and|(?:in)?to [a-z]+$|in [a-z]+$|mean|say|that|it|message|code|snippet|box|pop-?up)\b", re.I)
 # Looser ways of asking: "what is this on my screen?", "can you tell me what's on my screen", "explain this page".
 # A screenshot is taken only when the user's words are a question or request about the screen (not "turn off my screen").
 SCREEN_LOOSE = re.compile(r"\b(?:(?:on|in|at|from|off) (?:my |the |this )?(?:screen|display|monitor)|(?:my|the|this|current) screen"
@@ -658,7 +698,9 @@ SCREEN_NOT = re.compile(r"\b(?:lock|turn (?:the |my )?(?:screen )?(?:on|off)|swi
 
 def asks_about_screen(t):
     """True when the user's own words are about what's on their screen."""
-    return bool(SCREEN_RE.match(t) or (SCREEN_LOOSE.search(t) and SCREEN_QUESTION.match(t) and not SCREEN_NOT.search(t)))
+    if (m := SCREEN_RE.match(t)) and SCREEN_REST.match(m[1]) and not re.search(r":\s*\S", t):
+        return True
+    return bool((SCREEN_LOOSE.search(t) and SCREEN_QUESTION.match(t) and not SCREEN_NOT.search(t)))
 
 
 # Web apps that "open X" should open in the browser rather than look for an installed program.
@@ -666,22 +708,61 @@ SITES = {"google classroom": "https://classroom.google.com", "classroom": "https
          "gmail": "https://mail.google.com", "google drive": "https://drive.google.com", "drive": "https://drive.google.com",
          "google docs": "https://docs.google.com", "google slides": "https://slides.google.com",
          "google calendar": "https://calendar.google.com", "chatgpt": "https://chatgpt.com",
-         "whatsapp web": "https://web.whatsapp.com", "google meet": "https://meet.google.com"}
+         "whatsapp web": "https://web.whatsapp.com", "google meet": "https://meet.google.com",
+         "android messages": "https://messages.google.com/web", "google messages": "https://messages.google.com/web"}
+# Websites people name without ".com": opened in the browser when there's no app of that name.
+WEB = {"google": "https://www.google.com", "wikipedia": "https://www.wikipedia.org", "bbc": "https://www.bbc.com", "bbc news": "https://www.bbc.com/news",
+       "cnn": "https://www.cnn.com", "reddit": "https://www.reddit.com", "amazon": "https://www.amazon.com", "netflix": "https://www.netflix.com",
+       "twitter": "https://x.com", "x": "https://x.com", "facebook": "https://www.facebook.com", "instagram": "https://www.instagram.com",
+       "github": "https://github.com", "linkedin": "https://www.linkedin.com", "pinterest": "https://www.pinterest.com", "ebay": "https://www.ebay.com",
+       "tiktok": "https://www.tiktok.com", "twitch": "https://www.twitch.tv", "khan academy": "https://www.khanacademy.org",
+       "quizlet": "https://quizlet.com", "kahoot": "https://kahoot.it", "duolingo": "https://www.duolingo.com",
+       "google maps": "https://maps.google.com", "maps": "https://maps.google.com", "google translate": "https://translate.google.com"}
+DOMAIN = re.compile(r"\.(?:com|org|net|io|dev|ai|co|uk|gg|tv|edu|gov|in|ae|it|me|app)\b|^www\.")
+# "open the last email", "start a timer", "run a virus scan": not names of apps
+NOT_AN_APP = re.compile(r"^(?:a|an|another|some|my|your|last|latest|newest|new|this|that|it|them)\b|\b(?:e-?mails?|folder|files?|timer|alarm|stopwatch|scan|"
+                        r"page|web ?site|site|document|presentation|essay|link|chat|messages?|conversation|tabs?|news|vacuum|hoover|meeting|lesson|class)\b")
+# "send my essay to Sam": a thing to attach, not the words of a message
+A_THING = re.compile(r"^(?:it|this|that|them|these|those|(?:(?:my|the|this|that|a|our) )(?:[\w-]+ ){0,3}(?:essays?|files?|documents?|docs?|pdfs?|photos?|pictures?|"
+                     r"pics?|images?|videos?|screenshots?|presentations?|slides|reports?|homework|notes|spreadsheets?|links?|songs?|worksheets?|"
+                     r"assignments?|projects?|cv|resume|recording))$", re.I)
 # The user's own words asked to move, copy, rename or sort files (so it runs without a card).
 FILE_ASK = re.compile(r"\b(move|copy|rename|put|transfer|organi[sz]e|sort|tidy|clean up|file (?:it|them|this)|duplicate)\b", re.I)
 CLIP_RE = re.compile(r"^(summari[sz]e|translate|explain|fix|proofread|rewrite|shorten|improve|reply to|answer|check|"
                      r"correct|simplify)(.*?) (?:what i(?:'ve)? (?:just )?copied|my clipboard|the clipboard|the copied text|"
                      r"what's (?:in|on) my clipboard)(.*)$")
-# The user's words ask to send something: a sending verb, or "email/text/message/tell <someone>". Just mentioning
-# email ("read my latest email", "what did she text me") doesn't count, so a message can't trick Jarvis into sending.
-SEND_ASK = re.compile(
-    r"\b(?:send|reply|respond|forward|write (?:to|back)|let \w+ know|open an issue|file an issue|create an issue)\b"
-    r"|\bpost\s+(?!office\b)\S"
-    r"|\b(?:email|e-mail|mail|message|text|tell|dm|whatsapp)\s+(?!me\b|us\b|my (?:e-?mails?|inbox|mail|messages?|texts?)\b)"
-    r"(?!(?:is|was|are|were|from|about|said|says|please|now|today|again|and|or|for|in|on|too|first|then|inbox|"
-    r"account|address|app|notifications?|messages?|emails?)\b)\w+", re.I)
-PERSONAL_RE = re.compile(r"\b(e-?mails?|inbox|mail|calendar|schedule|meetings?|appointments?|events?|tasks?|to ?do|remind|"
-                         r"discord|announcements?|notion|drive|slack|telegram)\b")
+# The user's words ask to send something: a part of the request that starts with a sending verb ("..., and reply to Bob"). Just
+# mentioning messages ("read the email Ms Rao sent me", "did she reply to me") doesn't count, so a message can't trick Jarvis into sending.
+_SEND_LEAD = (r"(?:(?:please|hey|hi|ok(?:ay)?|yes|yeah|sure|now|then|also|just|jarvis|quickly|first|next|so|go ahead and|go and|go|let's|"
+              r"(?:can|could|will|would) (?:you|u)|(?:i|you) (?:want|need|would like)(?: you)? to|i'd like(?: you)? to|you (?:can|should)|"
+              r"make sure (?:to|you)|(?:in|on|using|use|with|from|via|through) (?:my |the )?[\w#.-]+(?: [\w-]+)?(?: to)?),?\s+)*")
+_SEND_VERB = (r"(?:(?:re)?send\b|reply\b(?! from)|respond\b|forward\b|write (?:to|back)\b|let [\w']+(?: [\w']+)? know|say .+ on (?:whatsapp|discord|telegram|slack)|"
+              r"(?:open|file|create|raise|make) (?:an?|the) (?:new )?(?:github )?issue|"
+              r"(?:write|shoot|drop) (?:[\w' ]{1,20} )?(?:an? |the )?(?:quick |short )?(?:e-?mail|message|reply|text|note to)|"
+              r"post\s+(?!office\b)\S|"
+              r"(?:email|e-mail|mail|message|text|tell|dm|whatsapp)\s+(?!me\b|us\b|my (?:e-?mails?|inbox|mail|messages?|texts?)\b)"
+              r"(?!(?:is|was|are|were|from|about|said|says|please|now|today|again|and|or|for|in|on|too|first|then|inbox|summary|"
+              r"account|address|app|notifications?|messages?|emails?)\b)\w)")
+_SEND_START = re.compile(rf"^\W*{_SEND_LEAD}{_SEND_VERB}", re.I)
+
+
+class _SendAsk:
+    @staticmethod
+    def search(text):
+        """True when the user's own words ask to send something."""
+        said = re.sub(r"\"[^\"]*\"|\u201c[^\u201d]*\u201d", "...", str(text or "").replace("\u2019", "'"))   # quoted words are what to say, not what to do
+        return any(_SEND_START.match(part) for part in re.split(r"[,;.!?\n]|\b(?:and|then|but|also|after that)\b", said, flags=re.I))
+
+
+SEND_ASK = _SendAsk()
+# Your own mail, calendar, tasks and chats, which private mode answers on this PC. A general question ("the main events of World War 2",
+# "how do I write an email") isn't one of these.
+_MINE = (r"(?:e-?mails?|inbox|mail|calendar|schedule|meetings?|appointments?|events?|tasks?|to-? ?do(?: list)?|discord|announcements?|notion|"
+         r"(?:google )?drive|slack|telegram)")
+PERSONAL_RE = re.compile(rf"^(?!how (?:to|do|does|can|should)\b)(?:.*\b(?:my|our|any|unread|new|latest|last|recent) (?:[\w']+ ){{0,2}}{_MINE}\b|.*\binbox\b"
+                         rf"|(?:please )?(?:check|read|open|show|list|search|find|send|write|draft|compose|reply|respond|post|add|summari[sz]e)\b.*\b{_MINE}\b"
+                         rf"|(?:do|have|am|did|when|what|who)\b.*\b(?:i|me)\b.*\b{_MINE}\b|{_MINE}(?: (?:today|tomorrow|this week|please))?$"
+                         rf"|what(?:'s| is) (?:on|in|new (?:on|in)) (?:the )?{_MINE}\b|e-?mail (?!is\b|was\b)\w+|remind me\b)")
 
 # Closing / restarting Jarvis itself. Only a whole short command addressed to Jarvis (not "close the door", not "close chrome").
 _SELF = r"(?:yourself|your ?self|urself|ur ?self|jarvis|the assistant|the jarvis app|jarvis app|this app|the app)"
@@ -694,15 +775,134 @@ DISCORD_MSG_RE = re.compile(r"^(?:message|dm|text|tell|send) (.+?) (?:a (?:messa
 DISCORD_MSG2_RE = re.compile(r"^(?:message|dm|text|tell) (.+?) (?:saying|that|to say) (.+?) (?:on|in) discord$", re.I)
 # Focus (study / do-not-disturb) mode
 _FOCUS = r"(?:focus|study|do not disturb|dnd|concentration)(?: mode)?"
+_FOCUS_STOP = _FOCUS + r"(?=\s*(?:$|[,.;]|(?:because|since|as|now|please|early|i|i'\w+)\b))"      # not "cancel study group on Friday"
 FOCUS_START_RE = re.compile(rf"^(?:please |ok |okay |hey )*(?:start|begin|turn on|enable|activate|switch on|enter|go into|put me in)(?: the)? {_FOCUS}"
-                            r"(?: for (\d{1,3}) ?(minutes?|mins?|hours?|hrs?))?$|^(?:focus|study|do not disturb|dnd) mode on$|^(?:i want to|let me|time to) (?:focus|study)$")
+                            r"(?: for (\d{1,3}|half an?|an?|one|two|three) ?(minutes?|mins?|hours?|hrs?)( and a half)?)?$|^(?:focus|study|do not disturb|dnd) mode(?: on)?$|^(?:i want to|let me|time to) (?:focus|study)$")
 FOCUS_END_RE = re.compile(rf"^(?:please |ok |okay )*(?:end|stop|turn off|disable|exit|leave|quit|cancel|switch off)(?: the)? {_FOCUS}$|^i'?m done (?:studying|focusing)$"
-                          rf"|\b(?:i'?m|i am|we'?re) (?:done|finished) (?:with )?(?:studying|focusing)\b|\b(?:turn|switch|shut) (?:off|it off)\b.{{0,30}}\b{_FOCUS}"
-                          rf"|\b(?:turn|switch|shut) (?:the )?{_FOCUS} off\b|\b(?:end|stop|disable|exit|cancel) (?:the )?{_FOCUS}\b")
+                          rf"|\b(?:i'?m|i am|we'?re) (?:done|finished) (?:with )?(?:studying|focusing)\b|\b(?:turn|switch|shut) (?:off|it off)\b.{{0,30}}\b{_FOCUS_STOP}"
+                          rf"|\b(?:turn|switch|shut) (?:the )?{_FOCUS} off\b|\b(?:end|stop|disable|exit|cancel) (?:the )?{_FOCUS_STOP}")
+# In strict focus mode a real reason said on its own is a way out too: "I finished my assignment", "I have to leave for class"
+FOCUS_REASON_RE = re.compile(r"^i(?:'ve| have|'m| am)? (?:just |already )?(?:finished|done with|completed|submitted|handed in|(?:have to|got to|need to|must|gotta) "
+                             r"(?:leave|go|stop|eat|head|catch|pick|help|pray|sleep))\b.{3,}")
 FOCUS_LEFT_RE = re.compile(r"^how (?:long|much time) (?:is |do i have |have i got )?left(?: in (?:focus|study)(?: mode)?| of focus)?$")
 FOCUS_ASK_RE = re.compile(r"^(?:i need|i have to|i must|let me|can i|could i|please let me|allow me|i want)(?: to)?(?: (?:use|open|watch|visit|go (?:on|to)|access|check|have))?"
                           r" (.+?) (?:because|since|for|so i can|so that i can|to) (.{8,})$")
 RESTART_RE = re.compile(rf"^(?:(?:hey |ok |okay |just |please |can you |could you )*)(?:restart|reboot|relaunch|reload)\s+{_SELF}{_TAIL}$")
+
+# When something is due, as people say it: "by Friday", "tomorrow", "20 Nov". Short names (Fri) only count after by, due, on or before.
+_MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+_WEEKDAY = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+
+_COUNT = r"(?:\d{1,3}|a couple of|an?|one|two|three|four|five|six|seven|eight|nine|ten)"
+
+
+def _when(day):
+    date = rf"\d{{1,2}}(?:st|nd|rd|th)?(?: of)? {_MONTH}\b(?:,? \d{{4}})?|{_MONTH} \d{{1,2}}(?:st|nd|rd|th)?\b(?:,? \d{{4}})?"
+    return (rf"(?:(?:the )?day after tomorrow|today|tonight|tomorrow|tmrw|(?:next|this) (?:week(?:end)?|month)|(?:(?:next|this|coming) )?{day}\b"
+            rf"(?: next week| week)?(?:,? (?:{date}|(?:the )?\d{{1,2}}(?:st|nd|rd|th)))?|next week,? (?:on )?{day}\b|(?:the )?(?:{date})|the \d{{1,2}}(?:st|nd|rd|th)|"
+            rf"{_COUNT} weeks? (?:on|from) (?:next )?{day}\b|{_COUNT} (?:day|week|month)s? from (?:now|today)|(?:the )?end of (?:the |this |next )?(?:week|month)"
+            rf"|(?:with)?in {_COUNT} (?:days?|weeks?|months?)"
+            r"|\d{1,2}/\d{1,2}(?:/\d{2,4})?|\d{4}-\d\d-\d\d)(?: (?:morning|afternoon|evening|night))?")
+
+
+_WHEN = _when(_WEEKDAY)
+_DUE_END = re.compile(rf"^(.+?),? (?:(?:due |due by |by |on |before |for )?({_WHEN})|(?:due |due by |by |on |before )(\d{{1,2}}(?:st|nd|rd|th)|{_when(r'(?:mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)')}))$")
+_DUE_START = re.compile(rf"^(?:on |by )?({_WHEN}),? (?:to |that )?(.+)$")
+_CLOCK = re.compile(rf"\b(?:at (?P<h>\d{{1,2}})(?:[:.](?P<m>\d\d))?\s*(?P<ap>[ap]\.?m\.?)?|at (?P<word>noon|midday|midnight)|"
+                    rf"in (?P<n>\d+|an?|half an) (?P<unit>minutes?|mins?|hours?|hrs?))(?=$|,| (?:to|that|about|on|today|tonight|tomorrow|{_WEEKDAY})\b)")
+
+
+def read_date(text):
+    """A due date in words as YYYY-MM-DD, or None (also for an impossible one, such as 30 Feb)."""
+    from .agent import dates
+    try:
+        return dates.parse(text) if text else None
+    except ValueError:
+        return None
+
+
+def read_due(title):
+    """("history essay", "2027-01-04") from "history essay by Monday". What isn't a date stays in the title ("a present for mum")."""
+    if (m := _DUE_END.match(title)) and (due := read_date(m[2] or m[3])):
+        return m[1].strip(" ,"), due
+    if (m := _DUE_START.match(title)) and (due := read_date(m[1])):
+        return m[2].strip(" ,"), due
+    return title, None
+
+
+def read_time(text, now=None):
+    """(moment, the rest of the text) for "at 5pm to call mum tomorrow" or "in 20 minutes to ...", or None without a time of day."""
+    now = now or dt.datetime.now()
+    if not (m := _CLOCK.search(text)):
+        return None
+    rest = re.sub(r"\s+", " ", text[:m.start()] + " " + text[m.end():]).strip(" ,")
+    if m["n"]:
+        n = 0.5 if m["n"] == "half an" else 1 if m["n"].startswith("a") else int(m["n"])
+        return now + dt.timedelta(minutes=n * (60 if m["unit"].startswith("h") else 1)), rest
+    rest, day = read_due(rest)
+    h, mins = (0 if m["word"] == "midnight" else 12, 0) if m["word"] else (int(m["h"]), int(m["m"] or 0))
+    ap = (m["ap"] or "").replace(".", "")
+    if h > 23 or mins > 59:
+        return None
+    if ap == "pm":
+        h = h % 12 + 12
+    elif ap == "am":
+        h %= 12
+    date = dt.date.fromisoformat(day) if day else now.date()
+    at = dt.datetime.combine(date, dt.time(h, mins))
+    if not ap and not m["word"] and 1 <= h <= 11 and (h <= 6 or at <= now) and at + dt.timedelta(hours=12) > now:
+        at += dt.timedelta(hours=12)          # "at 5" with nothing else said means the afternoon
+    if at <= now and not day:
+        at += dt.timedelta(days=1)
+    return (at, rest) if at > now else None
+
+
+_LAPTOP = r"(?:(?:my|the|your|this|laptop(?:'s)?|computer(?:'s)?|pc(?:'s)?|current) )*"
+_LAPTOP_STATUS = [
+    rf"^(?:(?:what(?:'s| is)|how(?:'s| is)|check|show(?: me)?|tell me|give me|get) )?{_LAPTOP}(?:system (?:info|status)|battery(?: (?:level|percentage|percent|"
+    r"life|status|charge|doing))?|(?:cpu|ram|memory|disk)(?: (?:usage|use|space))?)(?: (?:at|like|left|level|status))*$",
+    r"^how(?:'s| is) (?:my |the )?(?:pc|computer|laptop)(?: doing)?$",
+    r"^(?:how much|what) (?:battery|charge|ram|memory|disk space)(?: percentage| percent| level)?(?: (?:do i have|have i got|is|are|left|used|being|using|my|the|laptop|there|at))*$",
+    r"^is (?:my |the )?(?:laptop|computer|pc|battery)(?: battery)? (?:charging|charged|plugged in|full|low)$"]
+
+ABOUT_JOBS = re.compile(r"^(?:what(?:'s| is| are) (?:running|going on) in the background|(?:background|running) (?:tasks|jobs)|what are you (?:working on|doing|making))$")
+# A yes or a no and nothing else, so "no, play the other one" or "don't forget to call mum" never answers a card.
+_TAIL_YES = r"(?:[, ]+(?:yes|please|do it|go ahead|go for it|sure|that's (?:fine|ok|okay|right)|it's fine|of course|thanks|thank you|sir|jarvis|approve(?: it)?|" \
+            r"confirm(?: it)?|(?:close|restart|shut|send|delete|run|apply|start|press|call|move|copy|rename)(?: (?:it|that|me|them|down|my phone|it down|the laptop))?))*"
+YES_RE = re.compile(rf"^(?:yes|yeah|yep|yup|ya|confirm(?: it)?|do it|go ahead|sure|approve(?: it)?){_TAIL_YES}$")
+NO_RE = re.compile(r"^(?:no|nope|nah|cancel|don't|do not|discard|stop|never ?mind|forget it|leave it|not now)"
+                   r"(?:[, ]+(?:no|thanks|thank you|please|sir|jarvis|stop|don't|do not|cancel|never ?mind|leave it|forget it|not now|(?:do|send|close|delete|restart|run|apply|press|"
+                   r"start|call|move|copy|rename|shut)|it|that|this|me|them|down|the card))*$")
+# Things said after a form asked for something that clearly aren't the answer to it (computer.is_answer knows most of them)
+NOT_AN_ANSWER = re.compile(r"^(?:volume|mute|unmute|pause|resume|next|previous|lock|restart|reboot|shut|turn|switch|set|put|add|make|create|write|draft|find|look|"
+                           r"google|call|ring|text|message|email|mark|move|copy|rename|delete|minimi[sz]e|maximi[sz]e|take a|screenshot|every|when i say|remember|"
+                           r"forget|explain|summari[sz]e|translate|quiz|chart|draw|explain|good (?:morning|night|evening|afternoon)|hi|hello|hey|focus|study mode|"
+                           r"end|exit|quit|brief me|weather|news|i'm (?:out|back|going|leaving|off|done)|i (?:have to|need to|want to|finished|'ve finished)|please)\b", re.I)
+ACTION_NAMES = r"open|play|launch|start|run|close|quit|send|e-?mail|message|text|tell(?! me)|post|reply|add|create|make|put|delete|remove|erase|clear|forget|" \
+               r"turn|switch|set|change|move|copy|rename|pause|stop|mute|book|schedule|remind|install|download|press|click|type|save|order|buy|call|ring|lock|" \
+               r"enable|disable|activate|cancel|mark|upload|share|search|find|check|look"
+DO_ASK = re.compile(_SEND_LEAD.join(("^\\W*", rf"(?:{ACTION_NAMES})\b")) + rf"|\b(?:and|then) (?:{ACTION_NAMES})\b", re.I)
+_DID = r"(?:opened|launched|started|closed|sent|posted|added|created|deleted|removed|erased|cleared|forgotten|turned|switched|set|changed|updated|moved|copied|" \
+       r"renamed|paused|stopped|muted|booked|scheduled|saved|cancelled|canceled|marked|ordered|installed|downloaded|pressed|clicked|typed|locked|enabled|disabled|played)"
+_DOING = r"(?:opening|playing|launching|starting|closing|sending|posting|adding|creating|deleting|removing|turning|switching|setting|changing|moving|copying|renaming|" \
+         r"pausing|stopping|restarting|rebooting|shutting down|booking|scheduling|saving|cancelling|marking|downloading|installing|pressing|clicking|typing|locking)"
+# "Opened it, sir", "I've added that", "Your email has been sent", "2048 is now playing"
+CLAIM_RE = re.compile(r"^\W*(?:(?:done|all done|all set|ok(?:ay)?|sure|certainly|of course|right away|absolutely|very well|got it|alright|no problem)\b[,.!:;\s-]*)*"
+                      rf"(?:(?:i(?:'ve| have| just|'m| am)? (?:just |now |already )*)?(?:{_DID}|{_DOING})\b|consider it done\b"
+                      rf"|(?:i'll|i will|let me|i'm going to) (?:just |now |go ahead and )*(?:{ACTION_NAMES})\b(?!.{{0,40}}\b(?:if|when|once|unless)\b)"
+                      rf"|(?:your|the|that|it|chrome|[\w' ]{{1,30}}) (?:is|are|has been|have been|has|'s) (?:now |just |been )+(?:{_DID}|{_DOING}|open)\b)"
+                      r"|^\W*(?:done|all done|all set)\W*(?:sir|ma'am)?\W*$", re.I)
+_CANT = re.compile(r"\b(?:can't|cannot|couldn't|unable|haven't|hasn't|didn't|don't|not|won't|isn't|failed|sorry)\b", re.I)
+PROMISE_RE = re.compile(r"\b(?:let me|i'll|i will|i'm going to|allow me to|give me a (?:moment|second|sec|minute)|one moment|hold on)\b[^.?!\n]{0,60}?"
+                        r"\b(?:check|look(?! forward)|search|find out|google|verify|pull)\b[^.?!\n]*[.!\u2026]*\s*$", re.I)
+_ONLINE = re.compile(r"\b(?:online|web|internet|google|search|look (?:that|this|it|them) up|look up|find out|news|latest)\b", re.I)
+# A model's private reasoning, written out as if it were the answer
+_LEAK = re.compile(r"^[\s*#>_]*(?:here(?:'s| is) (?:a |my |the )?)?(?:thinking|thought|reasoning)(?: process| steps?)?[\s*_]*:"
+                   r"|^[\s*#>_]*1[.)][\s*_]*(?:analy[sz]e|understand|deconstruct|identify) (?:the|user)\b"
+                   r"|^[\s*#>_]*(?:chain of thought|analy[sz]e the (?:user(?:'s)? )?(?:request|question|input))\b", re.I)
+_LEAK_STARTS = ("thinking", "thought", "reasoning", "chain of thought", "analyze the", "analyse the", "here's a thinking", "here's my thinking",
+                "here's the thinking", "here is my thinking", "here is a thinking", "1. analy", "1. understand", "1. identify", "1. deconstruct")
+_LEAK_ANSWER = re.compile(r"(?:^|\n)[\s*#>_\d.)]*(?:final|the|my)? ?(?:answer|response|output|reply)(?: to the user)?[\s*_]*:[\s*_]*", re.I)
 
 # ------------------------------------------------------------------ brain
 HONORIFIC_MODES = ("jarvis", "polite")   # the other personalities don't call the user "sir"
@@ -729,7 +929,60 @@ Things the user asked you to remember:
 {memories}"""
 
 
+_KEPT_HERE = ("The AI model on this PC isn't answering, and private mode keeps this away from the online backup. Try again in a moment, or turn "
+              "private mode off in Settings.")
+
+
+class Interrupted(RuntimeError):
+    """You pressed Stop or asked for something else while this request was still being worked on."""
+
+
+class _PerRequest:
+    """A value of the request being handled. Each request runs on its own thread, so two at once never see each other's.
+    `last`: other threads (the app, a finished background task) get the newest request's value instead of the default."""
+
+    def __init__(self, default, last=False):
+        self.default, self.last = default, last
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, brain, owner=None):
+        if brain is None:
+            return self
+        mine = brain.__dict__.setdefault("_mine", threading.local()).__dict__
+        return mine.get(self.name, brain.__dict__.get("last_" + self.name, self.default))
+
+    def __set__(self, brain, value):
+        brain.__dict__.setdefault("_mine", threading.local()).__dict__[self.name] = value
+        if self.last:
+            brain.__dict__["last_" + self.name] = value
+
+
 class Brain:
+    request = _PerRequest("")            # your own words: what may trigger an unconfirmed send
+    source = _PerRequest("text", last=True)   # where the request came from: voice, text (dashboard), phone or schedule
+    channel = _PerRequest("jarvis")      # the chat it came from
+    acting = _PerRequest(None)           # the team member acting now; None = Jarvis acting for the whole team
+    _reply_agent = _PerRequest("jarvis")
+    _qowner = _PerRequest("jarvis")
+    _final = _PerRequest(())             # answers from specialists during one request
+    _live = _PerRequest(None)            # while streaming: receives the AI's reply text as it's written
+    _raw = _PerRequest("")               # the reply as the AI is writing it, and how much of it has been passed on
+    _sent = _PerRequest(0)
+    _lead = _PerRequest("")              # its first sentence, held back while it might be "I'll ask Scout..." or an empty promise
+    _lead_done = _PerRequest(True)
+    _tool_runs = _PerRequest(0)          # tools that did something: such a request isn't tried again on a backup
+    _tools_used = _PerRequest(0)         # every tool call, looking things up included
+    _used_before = _PerRequest(0)
+    _raw_reply = _PerRequest(False)      # the AI did write something, even if none of it could be shown
+    _in_routine = _PerRequest(False)
+    _private = _PerRequest(False)        # the answer quotes your mail, clipboard, files...: never sent to an online AI later
+    _local_only = _PerRequest(False)     # this request may only go to an AI on this PC
+    _carded = _PerRequest(False)         # this request put a card up
+    _gen = _PerRequest(None)             # compared with cancel_gen: has it been interrupted?
+    _since = _PerRequest(None)
+
     def __init__(self, store, emit, speak, listener_ref, worker=False):
         self.store, self.emit, self.speak = store, emit, speak
         self.is_speaking = lambda: False        # the app says when its voice is still going
@@ -748,12 +1001,10 @@ class Brain:
         self.listener_ref = listener_ref  # lambda returning the Listener (mic control)
         self.pending = {}
         self.wants_reply = False  # set by _post: did the last answer ask the user something?
-        self.request = ""
+        self._yes_to = None       # the card a spoken "yes" answers: the last thing he asked about
         self.lock = threading.Lock()
         self.cancel_gen = 0
-        self._live = None           # while streaming: receives the AI's reply text as it's written
-        self._lead, self._lead_done = "", True   # the leader's first sentence, held back while it might be "I'll ask Scout..."
-        self.source = "text"        # where the current request came from: voice, text (dashboard) or phone
+        self.should_stop = None     # for a worker: tells whether its background task was stopped
         self.set_game_mode = None   # set by the app: callable(on: bool) -> str
         self.quit_app = None        # set by the app: callable(restart: bool) -> str, closes or restarts Jarvis itself
         self.focus = None           # set by the app: the focus (study / do not disturb) mode
@@ -761,10 +1012,6 @@ class Brain:
         self.agent = None           # set by the app: the background agent (task list, checks)
         self.worker = None          # set by the app: prepares presentations, documents and notes
         self.briefing_fn = None     # set by the app: the welcome-back briefing, as text
-        self.acting = None          # the team member acting now; None = Jarvis acting for the whole team
-        self._final = []            # answers from specialists during one request
-        self.channel = "jarvis"     # the chat the current request came from
-        self._reply_agent = "jarvis"
         self._working = None        # the specialist working right now, for the Team view
 
     # ---------------- Builder (Jarvis changing his own code)
@@ -789,7 +1036,8 @@ class Brain:
                  "telegram_send": "Send Telegram message", "power_laptop": "Restart or shut down the laptop",
                  "delete_file": "Delete (to the Recycle Bin)", "run_command": "Run a system command",
                  "move_file": "Move", "copy_file": "Copy", "rename_file": "Rename",
-                 "away_on": "Call your phone while you're out", "builder_request": "Change my own code", "builder_apply": "Apply this change to Jarvis"}.get(name, name)
+                 "away_on": "Call your phone while you're out", "builder_request": "Change my own code", "builder_apply": "Apply this change to Jarvis",
+                 "vacuum_start": "Start the robot vacuum", "computer_confirm": "Carry on with this step"}.get(name, name.replace("_", " ").capitalize())
         if name == "delete_file":
             try:
                 preview["full_path"] = str(system.resolve(args.get("path", "")))
@@ -804,7 +1052,9 @@ class Brain:
         if name == "close_app":
             hits = win.close_target(args["name"])
             preview["windows"] = ", ".join(h[1][:40] for h in hits) or "none found"
-        self.pending[pid] = {"id": pid, "tool": name, "title": title, "args": args, "preview": preview, "mode": t["approval"]}
+        self.pending[pid] = {"id": pid, "tool": name, "title": title, "args": args, "preview": preview, "mode": t["approval"], "at": time.time()}
+        if t["approval"] == "voice" or self._gen is not None:      # not a card you opened yourself in the dashboard
+            self._yes_to, self._carded = pid, True
         if images:
             self.pending[pid]["images"] = images
         self.emit("approval", self.pending[pid])
@@ -823,6 +1073,7 @@ class Brain:
             result = TOOLS[p["tool"]]["fn"](**args)
         except Exception as e:
             result = f"That failed: {e}"
+        result = self._in_words(result)
         if p["tool"] == "away_on":
             self.emit("presence", {"out": True})
         self.store.log("action", f"Approved {p['title']}: {result}")
@@ -830,6 +1081,33 @@ class Brain:
         if speak:
             self._say(str(result))
         return result
+
+    @staticmethod
+    def _in_words(result):
+        """What an approved action gave back, as something to say (a command returns its output and exit code)."""
+        if not isinstance(result, dict):
+            return result
+        if result.get("error"):
+            return f"That failed: {result['error']}"
+        if "exit_code" in result:
+            if result["exit_code"] == 0:
+                return f"Done. {result.get('output', '')[:300]}".strip()
+            return f"The command didn't work. {(result.get('errors') or result.get('output') or '')[:300]}".strip()
+        return "Done."
+
+    def _fresh(self, p):
+        """A card only listens for a spoken yes for a while; after that it needs its button."""
+        limit = 1800 if p.get("tool") == "builder_apply" else 180
+        return time.time() - p.get("at", time.time()) < limit
+
+    def _asked_card(self):
+        """The card he last asked about, if a "yes" or "no" now can only be meant for it."""
+        p = self.pending.get(self._yes_to)
+        return p if p and self._fresh(p) else None
+
+    def _drop_card(self, pid, result):
+        if self.pending.pop(pid, None):
+            self.emit("approval_done", {"id": pid, "result": result})
 
     def reject(self, pid):
         p = self.pending.pop(pid, None)
@@ -849,7 +1127,9 @@ class Brain:
         """Have a specialist handle a request from start to finish, with the same fall-back to backup AI models as a chat request.
         Returns (answer, sources). For background tasks, which run on a worker Brain."""
         self.request = request
-        names = ai.order()
+        names = [n for n in ai.order() if self._may_ask(n, request)]
+        if not names:
+            raise RuntimeError(_KEPT_HERE)
         last = None
         for i, n in enumerate(names):
             with providers.use(n):
@@ -857,6 +1137,8 @@ class Brain:
                 sources = []
                 try:
                     out = self._delegate(name, request, sources, sender="jarvis")
+                    if self._cancelled():
+                        raise Interrupted("Stopped.")
                     return str(out.get("answer") or out.get("error") or "").strip() or "I found nothing.", sources[:4]
                 except Exception as e:
                     why = ai.failure_kind(e)
@@ -864,6 +1146,7 @@ class Brain:
                         raise
                     ai.rest(n, why)
                     last = e
+                    names[i + 1:] = [x for x in names[i + 1:] if self._may_ask(x, request)]
         if last:
             raise last
         raise RuntimeError("No AI model is set up. Add one in Settings.")
@@ -873,7 +1156,9 @@ class Brain:
         city = (settings.get("weather_place") or "").strip()
         if city:
             request += f"\n(The user's home city is {city}: 'near me' and 'around here' mean there.)"
-        return self._worker().run_specialist("scout", request)
+        worker = self._worker()
+        worker.should_stop = job["_stop"].is_set
+        return worker.run_specialist("scout", request)
 
     def _job_screen(self, job, should_stop):
         if self._private_cloud():
@@ -943,7 +1228,7 @@ class Brain:
     def _told_me(self, text):
         """Your answer to what a form needed: remembered for next time, and the form is filled in with it."""
         asked, self.asked = getattr(self, "asked", None), None
-        if not asked or time.time() - asked["at"] > 600 or not computer.is_answer(text):
+        if not asked or time.time() - asked["at"] > 600 or not computer.is_answer(text) or NOT_AN_ANSWER.match(text.strip()):
             return None
         self.store.remember(f"About me ({asked['boxes']}): {text.strip()}")
         self.request = asked["task"]          # the permission to send stays what the first request said
@@ -954,13 +1239,14 @@ class Brain:
     def _computer_confirm(self, sentence, timeout=180):
         """Ask the user (a card, or a spoken yes) before a risky step of a screen task. True only if they say yes."""
         token = uuid.uuid4().hex[:8]
-        pid = self._request_approval("computer_confirm", {"what": sentence, "token": token})
-        self.announce(f"{sentence}. Is that okay? Say yes, or press approve.", agent="operator")
-        self.emit("call_me", {"text": f"{sentence}. Is that okay?"})      # rings the phone only if you're out
+        pid = self._request_approval("computer_confirm", {"what": sentence, "token": token}, preview={"what": sentence})
+        said = sentence if len(sentence) <= 200 else sentence[:200].rsplit(" ", 1)[0] + "... The rest is on the card"
+        self.announce(f"{said}. Is that okay? Say yes, or press approve.", agent="operator")
+        self.emit("call_me", {"text": f"{said}. Is that okay?"})      # rings the phone only if you're out
         end = time.time() + timeout
         while time.time() < end:
             if self.jobs and any(j["_stop"].is_set() for j in self.jobs.active("screen") + self.jobs.active("build")):      # Stop was pressed while asking
-                self.pending.pop(pid, None)
+                self._drop_card(pid, "Stopped")
                 return False
             if token in CONFIRMED:
                 CONFIRMED.discard(token)
@@ -971,18 +1257,18 @@ class Brain:
                 CONFIRMED.discard(token)
                 return yes
             time.sleep(0.4)
-        self.pending.pop(pid, None)
+        self._drop_card(pid, "No answer, so I left it")
         return False
 
-    def announce(self, text, sources=(), agent="jarvis"):
+    def announce(self, text, sources=(), agent="jarvis", private=False):
         """Say something that wasn't a reply to a request (a background task finished, a question from one). One at a time."""
         with self.announce_lock:
-            prev = (self._reply_agent, self.channel)
-            self._reply_agent, self.channel = agent, "jarvis"
+            prev = (self._reply_agent, self.channel, self._private)
+            self._reply_agent, self.channel, self._private = agent, "jarvis", private
             try:
                 self._say(text, sources)
             finally:
-                self._reply_agent, self.channel = prev
+                self._reply_agent, self.channel, self._private = prev
 
     def _job_done(self, job):
         self.emit("jobs", {"jobs": self.jobs.status()})
@@ -997,7 +1283,7 @@ class Brain:
         else:
             msg = f"{job['title']}: {text}" if job["kind"] == "research" else (text or f"Finished {job['title']}.")
         self.store.log("job", f"{job['title']}: {job['state']}", agent)
-        self.announce(msg, job.get("sources") or (), agent=agent)
+        self.announce(msg, job.get("sources") or (), agent=agent, private=job["kind"] == "screen" and not providers.is_cloud())
         self.emit("call_me", {"text": msg})     # rings the phone only if you're out
 
     def _is_app(self, name):
@@ -1049,20 +1335,35 @@ class Brain:
         """'stop', 'what's running in the background': answered here when background tasks exist."""
         if not self.jobs:
             return None
+        if ABOUT_JOBS.match(t) and self.worker:
+            making = [j["title"] for j in self.worker.jobs() if j["state"] in ("running", "queued", "waiting")][:5]
+        else:
+            making = []
         if re.match(r"^(?:stop|cancel|abort)(?: (?:that|it|everything|all|the (?:task|job|tasks|jobs)|working|(?:the )?background(?: tasks?)?))?$", t) \
                 and self.jobs.active():
             return f"Stopping {self.jobs.stop()} background task(s)."
-        if re.match(r"^(?:what(?:'s| is| are) (?:running|going on) in the background|(?:background|running) (?:tasks|jobs)|what are you (?:working on|doing))$", t):
+        if ABOUT_JOBS.match(t):
             rows = self.jobs.status()
             live = [r for r in rows if r["state"] in ("queued", "running")]
-            if not live:
+            if not live and not making:
                 return "Nothing is running in the background."
-            return "Running now: " + "; ".join(f"{r['title']} ({r['state']})" for r in live) + "."
+            return "Running now: " + "; ".join([f"{r['title']} ({r['state']})" for r in live] + making) + "."
         return None
 
     # ---------------- entry point
     def handle(self, text, source="voice", channel="jarvis"):
         """channel: "jarvis" (the main chat, where Jarvis leads) or a specialist's name for a direct chat with it."""
+        try:
+            self._handle(text, source, channel)
+        finally:
+            self._gen = self._since = self._live = None
+
+    def _cancelled(self):
+        """Stop was pressed, or you asked for something else, since this request began."""
+        return self._gen is not None and self._gen != self.cancel_gen or bool(self.should_stop and self.should_stop())
+
+    def _handle(self, text, source, channel):
+        text = text.replace("\u2019", "'").replace("\u2018", "'")
         names = "|".join(re.escape(n) for n in {settings.get("assistant_name") or "jarvis", "jarvis", "alexa", "mycroft", "rhasspy"})
         text = re.sub(rf"^\W*(hey|hi|ok|okay)?[\s,]*({names})\b\W*", "", text.strip(), flags=re.I).strip()
         channel = channel if team.agent(channel or "") else "jarvis"
@@ -1072,8 +1373,11 @@ class Brain:
             return
         if source != "schedule":
             self.last_asked = time.time()
-        self.cancel_gen += 1
-        gen = self.cancel_gen
+        with self.lock:
+            self.cancel_gen += 1
+            gen = self.cancel_gen
+        self._gen, self._since = gen, time.time()
+        self.acting, self._in_routine, self._private, self._local_only, self._carded = None, False, False, False, False
         self.source = source
         self.wants_reply = False
         self.request = text  # the user's own words: what may trigger an unconfirmed send
@@ -1092,10 +1396,12 @@ class Brain:
                         self.emit("state", {"state": "idle"})
                         return
                     self.request = text
-            reply, sources = self.sites.reply(text), []
+            reply, sources = self._first(text), []
+            if reply is None and source != "schedule":      # a job on a timetable isn't you answering a question
+                reply = self.sites.reply(text)
             if reply is None:
                 reply = self.extras.reply(text) if source != "schedule" or not extras.parse_schedule(text) else None
-            if reply is None:
+            if reply is None and source != "schedule":
                 reply = self._told_me(text)
             if reply is None:
                 reply = self._build_quick(text, channel)
@@ -1134,6 +1440,20 @@ class Brain:
             self.emit("state", {"state": "idle"})
         if presence.leaving(text) and not presence.only_leaving(text) and (question := self._ask_if_out()):
             self._say(question)       # they asked for something and also said they're going
+
+    def _first(self, text):
+        """What must work whatever else is going on: stopping a shutdown, and your own routines."""
+        t = text.lower().strip().rstrip(".!?")
+        if re.match(r"^(?:please |no,? |wait,? )*(?:(?:cancel|stop|abort)(?: the| my)?|don'?t|do not) (?:shut ?down|restart|reboot)(?: (?:my |the )?(?:laptop|computer|pc))?$", t):
+            self._qowner = "operator"
+            waiting = [i for i, p in list(self.pending.items()) if p["tool"] == "power_laptop"]
+            for pid in waiting:
+                self.reject(pid)
+            said = win.cancel_power()
+            return "Cancelled." if waiting else said
+        if not self._in_routine and (name := routines.match(t)):
+            return self._run_routine(name)
+        return None
 
     # ---------------- out, or at the laptop
     def _set_out(self, out):
@@ -1194,7 +1514,7 @@ class Brain:
     def expects_reply(self, text):
         """True when Jarvis just asked the user something (a question, or a card waiting for a spoken yes), so the mic
         should open again. A plain statement like 'Opening YouTube.' doesn't."""
-        if any(p.get("mode") == "voice" for p in self.pending.values()):
+        if any(p.get("mode") == "voice" and self._fresh(p) for p in list(self.pending.values())):
             return True  # a card is waiting and "yes" or "no" answers it
         tail = " ".join(re.split(r"(?<=[.!?])\s+", (text or "").strip())[-2:])
         return "?" in tail or bool(self._INVITES.search(tail))
@@ -1202,8 +1522,12 @@ class Brain:
     def _post(self, text, sources=()):
         """An answer into the chat, marked with the team member who gave it and the channel it belongs to."""
         self.wants_reply = self.expects_reply(text)
+        if self._carded:
+            self._carded = False
+        elif "?" in text[-120:]:          # he has now asked something else: a "yes" is for that, not for an older card
+            self._yes_to = None
         agent, channel = getattr(self, "_reply_agent", "jarvis") or "jarvis", getattr(self, "channel", "jarvis")
-        self.store.add_message("assistant", text, agent, channel)
+        self.store.add_message("assistant", text + PRIVATE_MARK if self._private else text, agent, channel)
         self.emit("message", {"role": "assistant", "text": text, "sources": list(sources), "agent": agent, "channel": channel})
 
     @staticmethod
@@ -1223,11 +1547,12 @@ class Brain:
         self.speak(reply)
 
     def interrupt(self):
-        self.cancel_gen += 1
+        with self.lock:
+            self.cancel_gen += 1
 
     def _run_routine(self, name):
         """Runs each step as if the user had said it; steps needing approval still show their card."""
-        if getattr(self, "_in_routine", False):
+        if self._in_routine:
             return f"{name} is a routine inside a routine; I skipped it."
         self._in_routine = True
         try:
@@ -1251,7 +1576,7 @@ class Brain:
         'stop answering on Discord'. Returns what to say, or None."""
         a = self.dc_assistant
         t = text.lower().rstrip(".!")
-        if re.match(r"^(?:stop|pause|turn off|disable) (?:the )?(?:discord assistant|answering (?:my )?friends(?: on discord)?|replying on discord)$", t):
+        if re.match(r"^(?:stop|pause|turn off|disable) (?:the )?(?:discord assistant|(?:answering|replying)(?: to)?(?: my)? friends(?: on discord)?|(?:answering|replying)(?: messages)? on discord)$", t):
             settings.update({"discord_assistant_enabled": False})
             a.stop()
             return "Okay, I've stopped answering your friends on Discord."
@@ -1259,15 +1584,15 @@ class Brain:
             if a.pending or any(w.lower() == m.group(1).strip().lower() for h in a.history.values() for w, _ in h):
                 n = a.hand_over(m.group(1).strip())
                 return f"Okay, I'll leave {m.group(1).strip()} to you for two hours." if n else "I haven't been talking to them."
-        if a.pending and " on discord" not in t and " in discord" not in t:
-            m = re.match(r"^(?:tell|answer|reply to) (him|her|them|[\w' ]+?)(?: that| to say|:| -)? (.+)$", text.strip(), re.I)
-            if m:
-                who = m.group(1).strip()
-                names = {p["friend"].lower() for p in a.pending}
-                friend = who if who.lower() in names else None
-                if who.lower() in ("him", "her", "them") or friend:
-                    ok, msg = a.answer(m.group(2), friend=friend)
-                    return msg
+        elsewhere = re.search(r"\b(?:on|in|via|by|through|over|using) (?:discord|whats ?app|telegram|slack|teams|e-?mail|text|sms|instagram|snapchat|signal)\b", t)
+        if a.pending and not elsewhere and self.source != "schedule":
+            names = list(dict.fromkeys(p["friend"] for p in a.pending))
+            who = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))      # whole names, also of two words
+            if m := re.match(rf"^(?:tell|answer|reply to) (him|her|them|{who})(?: that| to say|:| -|,)? (.+)$", text.strip(), re.I | re.S):
+                friend = next((n for n in names if n.lower() == m.group(1).lower()), None)
+                if not friend and len(names) > 1:
+                    return f"Who do you mean: {', '.join(names[:-1])} or {names[-1]}? Say, for example, tell {names[-1]} {m.group(2)}"
+                return a.answer(m.group(2), friend=friend or names[0])[1]
         return None
 
     def _focus_command(self, t):
@@ -1278,7 +1603,8 @@ class Brain:
                 return "Focus mode is already on."
             minutes = None
             if m.group(1):
-                minutes = int(m.group(1)) * (60 if m.group(2).lower().startswith("h") else 1)
+                n = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3}.get(m.group(1)) or (0.5 if m.group(1).startswith("half") else int(m.group(1)))
+                minutes = max(1, int((n + (0.5 if m.group(3) else 0)) * (60 if m.group(2).startswith("h") else 1)))
             if settings.get("focus_mode", "block") == "allow":   # allow-only closes everything not on the list: check first, on screen
                 names = f.preview("allow")
                 if names:
@@ -1290,7 +1616,11 @@ class Brain:
             mins = max(1, round(r["seconds_left"] / 60))
             return (f"Focus mode is on for {mins} minutes. Notifications are paused and distractions are blocked."
                     + (" It's strict: I'll ask for a real reason before letting anything through." if r["strict"] else ""))
-        if FOCUS_END_RE.search(t):
+        if f.active and f.session.get("strict") and FOCUS_REASON_RE.match(t):
+            r = f.request_end(t)
+            return r["reply"] + ("" if r["ok"] else " (Or open the Focus tab and enter your passkey, or solve the puzzle.)")
+        if (f.active and f.session.get("strict") and focus.END_REASON_RE.match(t)
+                or FOCUS_END_RE.search(t) and not re.match(r"^(?:how|what|why|when|should|does|did|is|who|where)\b", t)):
             if not f.active:
                 return "Focus mode isn't on."
             if f.session.get("strict"):             # three ways out: a real reason (judged by the AI), the passkey, or the puzzle
@@ -1311,23 +1641,39 @@ class Brain:
         return None
 
     def _quick(self, text):
+        text = text.replace("\u2019", "'").replace("\u2018", "'")
         t = text.lower().strip().rstrip(".!?")
         m = lambda p: re.match(p, t)
         self._qowner = "jarvis"
+        if (reply := self._first(text)) is not None:
+            return reply
 
         # confirmations for pending cards
-        if self.pending and m(r"^(yes|yeah|yep|confirm|do it|go ahead|sure|approve)\b"):
-            p = list(self.pending.values())[-1]
-            if p["mode"] == "voice":
-                return str(self.approve(p["id"], speak=False))
+        card = self._asked_card()
+        if card and YES_RE.match(t):
+            if card["mode"] == "voice":
+                return str(self.approve(card["id"], speak=False))
             return "For safety, please press the approve button on the card to send that."
+        if not card and YES_RE.match(t) and re.search(r"\b(?:send|approve|confirm)\b", t) and any(
+                p.get("mode") == "button" and self._fresh(p) for p in list(self.pending.values())):
+            return "For safety, please press the approve button on the card to send that."
+        if not card and not self.pending and YES_RE.match(t):      # a yes right after something was called off
+            last = [m["text"] for m in self.store.recent_messages(4, self.channel) if m["role"] == "assistant"][-1:]
+            if last and re.match(r"^(?:cancelled|canceled|okay, i won't)\b", last[0], re.I):
+                return "Nothing is waiting for a yes. Tell me again what you'd like."
+        if not card and self.pending and re.match(r"^(?:cancel|discard|never ?mind)\b", t):       # said plainly: the newest card
+            card = next((p for p in reversed(list(self.pending.values())) if self._fresh(p)), None)
         # "stop" only silences Jarvis when the card is a prepared change: it took minutes to build, so it needs a real no
-        if self.pending and m(r"^(no|nope|cancel|don't|discard|stop)\b") and not (
-                t.startswith("stop") and list(self.pending.values())[-1]["tool"] == "builder_apply"):
-            self.reject(list(self.pending)[-1])
+        every = bool(re.match(r"^(?:stop|cancel|abort) (?:everything|all)$", t))
+        if card and (every or NO_RE.match(t)) and not (t.startswith(("stop", "never", "leave", "not now")) and card["tool"] == "builder_apply"):
+            self.reject(card["id"])
+            if t.startswith("stop") or every:          # whatever is running stops as well
+                return self._jobs_command(t) or "Cancelled."
             return "Cancelled."
 
         if (reply := self._jobs_command(t)) is not None:
+            return reply
+        if reply := self._set_personality(t):
             return reply
         if self.builder:                  # changing Jarvis himself: only from the user's own words, so no card before building
             if re.match(r"^(?:please )?undo (?:the last|your last|builder'?s last) (?:change|update|theme)$", t):
@@ -1352,7 +1698,7 @@ class Brain:
             return reply
         # Discord chats with friends saved under a nickname: "message Zoro on Discord hello", "open my chat with Zoro on Discord"
         for rx in (DISCORD_OPEN_RE, DISCORD_MSG_RE, DISCORD_MSG2_RE):
-            if (d := rx.match(text.strip().rstrip("."))) and discord.find_contact(d.group(1))[1]:
+            if (d := rx.match(text.strip().rstrip("."))) and (discord.find_contact(d.group(1))[1] or discord.similar(d.group(1))):
                 self._qowner = "herald"
                 return discord.open_chat(d.group(1), d.group(2) if rx.groups > 1 else None)
         if smalltalk.asks_who(t):   # the same introduction in every personality
@@ -1360,7 +1706,8 @@ class Brain:
         # Canned small talk is always polite, so in a personality like "toxic" the AI answers instead (when there is one)
         if (chat := smalltalk.reply(t)) is not None and not (settings.get("personality") == "toxic" and self._llm_available()):
             return chat
-        t = re.sub(r"^(?:hi|hello|hey|yo|ok|okay|please)\b[,!.]?\s+(?=\w)", "", t)  # "hi, open notepad" -> "open notepad"
+        hello = r"^(?:hi|hello|hey|yo|ok|okay|please)\b[,!.]?\s+(?=\w)"
+        t = re.sub(hello, "", t)  # "hi, open notepad" -> "open notepad"
         if m(r"^(mute|disable|turn off) (the )?(mic|microphone)"):
             self.listener_ref().stop()
             settings.update({"mic_enabled": False})
@@ -1403,12 +1750,14 @@ class Brain:
         self._qowner = "operator"
         # the phone (through KDE Connect)
         if (reply := self._phone_command(t)) is not None:
+            self._private = True
             return reply
         self._qowner = "jarvis"
         # the briefing: "what did I miss", "brief me", "what's happening today"
         if self.briefing_fn and (m(r"^(?:what did i miss|what have i missed|catch me up|brief me|(?:give me |read me )?(?:my |a |the )?"
                                    r"(?:daily |morning )?briefing|what'?s (?:happening|on|new) today|what'?s new|"
                                    r"what happened while i was (?:away|out|at school|gone))\??$")):
+            self._private = True
             return self.briefing_fn()
         self._qowner = "scholar"
         # the task list and the background agent
@@ -1423,10 +1772,10 @@ class Brain:
                          text.strip().rstrip(".!?"), re.I):  # the original words, so the name keeps its capitals
             return system.create_folder(f"{r.group(2)}\\{r.group(1)}")
         self._qowner = "jarvis"
-        # routines: "when I say focus mode, close discord and open notepad"
-        if name := routines.match(t):
+        # routines: "when I say focus mode, close discord and open notepad" (running one: see _first)
+        if self._in_routine and (name := routines.match(t)):
             return self._run_routine(name)
-        if r := routines.parse_define(t):
+        if r := routines.parse_define(re.sub(hello, "", text.strip(), flags=re.I)):
             routines.save(*r)
             self.store.log("settings", f"Saved routine '{r[0]}': {'; '.join(r[1])}")
             return f"Got it. When you say {r[0]}, I'll {', then '.join(r[1])}."
@@ -1437,6 +1786,8 @@ class Brain:
         if r := m(r"^(?:forget|delete|remove) (?:the |my )?(?:routine )?(?:when i say )?[\"']?(.+?)[\"']?(?: routine)?$"):
             if (gone := routines.remove(r.group(1))):
                 return f"Forgotten the {gone} routine."
+        if (reply := self._forget(t)) is not None:
+            return reply
         # game mode: "game mode on", "turn off game mode"
         if r := m(r"^(?:turn |switch )?(on|off|enable|disable|start|stop|end)? ?game ?mode ?(on|off)?$"):
             on = (r.group(1) or r.group(2) or "on") in ("on", "enable", "start")
@@ -1445,12 +1796,17 @@ class Brain:
         self._qowner = "operator"
         # screen: "what's on my screen", "explain this error"
         if asks_about_screen(t):
+            if self._private_cloud():
+                return "Private mode keeps your screen away from online AI. You can turn it off in Settings."
             if not self._llm_available():
                 return "Looking at your screen needs an AI model. Add one in Settings."
             self.emit("activity", {"text": "Looking at your screen"})
             return self._vision(text)
         # clipboard: "summarise what I copied", "translate my clipboard into French"
         if r := CLIP_RE.match(t):
+            if self._private_cloud():
+                return "Private mode keeps your clipboard away from online AI. You can turn it off in Settings, or say read my clipboard."
+            self._private, self._local_only = True, bool(settings["private_mode"])
             clip = screen.get_clipboard().strip()
             if not clip:
                 return "Your clipboard doesn't have any text in it."
@@ -1459,8 +1815,17 @@ class Brain:
             return self._llm(f"{r.group(1)}{r.group(2)} the following text from my clipboard{r.group(3)}. "
                              f"Reply briefly, since this is spoken.\n\n\"\"\"\n{clip[:8000]}\n\"\"\"")[0]
         if m(r"^(?:read|what(?:'s| is) (?:in|on)) (?:my |the )?clipboard$"):
-            clip = screen.get_clipboard().strip()
+            clip, self._private = screen.get_clipboard().strip(), True
             return f"Your clipboard says: {clip[:400]}" if clip else "Your clipboard doesn't have any text in it."
+        if r := m(r"^(?:open|launch|start) (?:a new tab in )?(?:my |the )?(?:google )?(?:chrome|browser)(?: in a new tab)?,? (?:and|then|and then) "
+                  r"(go to|open|search(?: up)?(?: for)?|look up|google) (.+)$"):
+            if not r.group(1).startswith(("go", "open")) or r.group(1) == "google":
+                win.open_url("https://www.google.com/search?q=" + urllib.parse.quote_plus(r.group(2)))
+                return f"Searching for {r.group(2)}."
+            if (opened := self._open(r.group(2), sure=True)) is not None:
+                return opened
+        if (both := self._both(t)) is not None:
+            return both
         # window layout: "notepad on the left and chrome on the right"
         if clauses := layout.parse(t):
             return layout.arrange(clauses)
@@ -1477,9 +1842,15 @@ class Brain:
         if r := m(r"^(?:play|put on) (.+?) on youtube$") or m(r"^youtube play (.+)$"):
             self.emit("activity", {"text": "Finding that on YouTube"})
             return youtube.play(r.group(1))
-        if r := m(r"^(?:open |launch |go to )?youtube(?: and)?(?: search| look up)?(?: for)? ?(.*)$"):
-            win.youtube(r.group(1) or None)
-            return "Searching YouTube." if r.group(1) else "Opening YouTube."
+        if m(r"^(?:(?:open|launch|go to) )?(?:www\.)?youtube(?:\.com)?(?: (?:in|on|with) (?:a new tab|(?:google )?chrome|(?:my |the )?browser)| please| app| website)*$"):
+            win.youtube(None)
+            return "Opening YouTube."
+        if r := m(r"^(?:open|launch|go to) youtube and play (.+)$"):
+            return youtube.play(r.group(1))
+        if (r := m(r"^(?:open |launch |go to )?youtube(?:\.com)?(?: and)? (?:search|look up)(?: for)? (.+)$")
+                or m(r"^(?:open |launch |go to )?youtube(?: for)? (?!(?:and|in|on|with|is|was|app)\b)(.+)$")):
+            win.youtube(r.group(1))
+            return "Searching YouTube."
         if r := m(r"^search youtube for (.+)$"):
             win.youtube(r.group(1))
             return f"Searching YouTube for {r.group(1)}."
@@ -1501,20 +1872,18 @@ class Brain:
             msgs = telegram.updates(5)
             return ("On Telegram: " + " ".join(f"{x['from']}: {x['text'][:150]}." for x in msgs)) if msgs else "No new Telegram messages."
         self._qowner = "operator"
+        if vacuum.connected() and m(r"^(?:start|run|turn on)(?: up)? (?:the |my )?(?:robot )?(?:vacuum(?: cleaner)?|hoover)(?: cleaning)?$"):
+            self._request_approval("vacuum_start", {})
+            return "Start the vacuum? Say yes or press approve."
         # "open a new tab in chrome and play 2048" is several steps, not an app called that: leave it to the AI and screen control
         if (r := m(r"^(?:open|launch|start|run|fire up) (?:the )?(.+?)(?: app| application| please)?$")) \
                 and not re.search(r"\b(?:and|then|in|on|new tab|new window|play|type|search|click)\b", r.group(1)):
-            target = r.group(1)
-            if re.search(r"\.(com|org|net|io|dev|ai|co|uk|gg|tv|edu|gov)\b|^www\.", target):
-                win.open_url(target.replace(" ", ""))
-                return f"Opening {target}."
-            if target in ("my email", "my emails", "email", "mail", "my inbox"):
-                target = "outlook"
-            if site := SITES.get(target):
-                win.open_url(site)
-                return f"Opening {target.title()}."
-            return win.open_app(target)
-        if r := m(r"^(?:close|quit|exit|kill) (?:the )?(.+?)(?: app| please)?$"):
+            if (opened := self._open(r.group(1))) is not None:
+                return opened
+        if (r := m(r"^(?:close|quit|exit|kill) (?:the )?(.+?)(?: app| please)?$")) and not re.search(r"\b(?:and|then)\b", r.group(1)):
+            if r.group(1) in win._NOT_APPS or re.match(r"^(?:(?:this|that|my|current|all|every|your)\b.*\b)?(?:windows?|tabs?|apps?|one)$", r.group(1)):
+                # which window "it" is takes the conversation to know
+                return None if self._llm_available() else "Which app should I close?"
             hits = win.close_target(r.group(1))
             if not hits:
                 return f"{r.group(1)} doesn't seem to be open."
@@ -1523,19 +1892,21 @@ class Brain:
                 return win.close_app(r.group(1))
             self._request_approval("close_app", {"name": r.group(1)})
             return f"Close {r.group(1)}? Say yes or press approve."
-        if r := m(r"^(?:switch to|go to|bring up|show me|focus) (?:the )?(.+)$"):
-            return win.switch_to(r.group(1))
-        if m(r"^what('s| is| apps are| programs are)? (running|open)( on my (computer|pc))?") or m(r"^what('s| is) running"):
+        if r := m(r"^(switch to|go to|bring up|show me|focus) (?:the )?(.+)$"):
+            verb, name = r.groups()
+            if verb == "go to" and not self._app_named(name) and (opened := self._open(name, sure=True)) is not None:
+                return opened
+            if self._app_named(name) or verb in ("switch to", "bring up") and (win.find_windows(name) or not self._llm_available()):
+                return win.switch_to(name)
+        if m(r"^(?:what(?:'s| is)?|what (?:apps|programs) are|which (?:apps|programs) are) (?:running|open)(?: on my (?:computer|pc))?$"):
             apps = [a["app"] for a in win.running_apps()]
             return f"You have {len(apps)} apps open: {', '.join(apps[:10])}." if apps else "Nothing with a window is open."
-        if m(r".*(system (info|status)|battery|cpu usage|ram usage|memory usage|how('s| is) my (pc|computer))"):
+        if any(m(p) for p in _LAPTOP_STATUS):
             i = win.system_info()
             bat = f" Battery at {i['battery_percent']}%{', charging' if i.get('plugged_in') else ''}." if "battery_percent" in i else ""
             return f"CPU at {i['cpu_percent']:.0f}%, memory {i['ram_used_gb']} of {i['ram_total_gb']} gigabytes, {i['disk_free_gb']} gigabytes free on disk.{bat}"
-        if m(r"^what(?:'s| is) the time|^what time is it"):
-            return dt.datetime.now().strftime("It's %H:%M.")
-        if m(r"^what(?:'s| is) (?:the )?(?:date|day)|^what day is it"):
-            return dt.datetime.now().strftime("It's %A, %d %B %Y.")
+        if (said := smalltalk.clock(t)) is not None:      # the time, a date, "how many days until Friday"
+            return said
         for phrase, action in (("volume up", "volume up"), ("turn it up", "volume up"), ("volume down", "volume down"),
                                ("turn it down", "volume down"), ("mute", "mute"), ("pause", "play pause"),
                                ("resume", "play pause"), ("next track", "next"), ("next song", "next"),
@@ -1546,16 +1917,19 @@ class Brain:
             self.emit("activity", {"text": "Finding that on Spotify" if sp[0] == "song" else "Starting Spotify"})
             return spotify.play(*sp)
         # buttons inside apps: "press seven in calculator"; ones that could send or delete ask first
-        if b := uia.parse(t):
-            if uia.RISKY.search(b[0]):
-                self._request_approval("press_risky_button", {"name": b[0], "app": b[1]})
-                return f"Press {b[0]} in {b[1]}? That could send or change something, so press approve on the card."
+        # ("choose a name in Japanese", "hit me up on Discord": not buttons)
+        if (b := uia.parse(t)) and not re.match(r"^(?:me|us|him|her|them|an?)\b", b[0]) and (
+                m(r"^(?:click|press|in)\b") or self._app_named(b[1]) or win.find_windows(b[1])):
+            if risky := risky_button(*b):
+                self._request_approval("press_risky_button", {"name": risky, "app": b[1]})
+                return f"Press {risky} in {b[1]}? That could send or change something, so press approve on the card."
             return uia.press(*b)
         # files: "find my notes about the tokyo trip"
         if (q := files.parse(t)) is not None:
             self.emit("activity", {"text": "Searching your files"})
+            self._private = True
             return files.find(q)
-        if m(r"^lock (my |the )?(pc|computer|screen)"):
+        if m(r"^lock (?:my |the |this )?(?:pc|computer|screen|laptop)(?: (?:now|please))?$"):
             return win.lock_pc()
         self._qowner = "jarvis"
         if r := re.match(r"^remember (?:that )?(.+)", text.strip().rstrip(".!?"), re.I):
@@ -1572,18 +1946,29 @@ class Brain:
             self.store.log("action", "Opened and read a WhatsApp chat (on this PC)", agent="herald")
             return {"reply": whatsapp.chat_reply_status, "seen": whatsapp.chat_seen_status,
                     "chat": whatsapp.chat_recap}[wr[0]](wr[1])
-        if wa := whatsapp.parse(text):
+        wa = whatsapp.parse(text)
+        if wa and A_THING.match(wa[1].strip()):      # "send my essay to Sam": a file to attach, not those words
+            if self._private_cloud() or not self._llm_available() or not self.jobs:
+                return "I can only type a message for you here. Sending a file means working in WhatsApp's window, which needs an AI model that may see your screen."
+            out = self._start_computer(text, "whatsapp")
+            return out.get("error") or "On it. I'll tell you when it's done."
+        if wa:
+            if self.source == "schedule":            # nobody may be there to stop it
+                self._request_approval("whatsapp_send", {"name": wa[0], "text": wa[1]})
+                return f"It's time to send {wa[0]} \"{wa[1]}\" on WhatsApp. Press approve on the card to send it."
             if settings.get("confirm_sends", False):
                 return whatsapp.draft_to(*wa)
             self.store.log("action", f"WhatsApp send to {wa[0]} without confirmation (setting off)")
             return whatsapp.send_to(*wa)
         self._qowner = "scout"
         # weather (free, no key): "what's the weather", "weather in dubai", "will it rain tomorrow"
+        if place := weather.asked_time(t):
+            return weather.local_time(place)
         if (place := weather.asked(t)) is not None:
             return weather.forecast(place)
         # GitHub
         if m(r"^(?:check |show |read |any |what are )?(?:my )?github notifications") or m(r"^anything new on github"):
-            notes = github.notifications()
+            notes, self._private = github.notifications(), True
             return ("GitHub: " + "; ".join(f"{n['repo']}: {n['title']}" for n in notes[:5]) + ".") if notes else "No unread GitHub notifications."
         if m(r"^(?:show |list |what are )?(?:my )?github (?:repos|repositories)$"):
             repos = github.my_repos()
@@ -1598,30 +1983,117 @@ class Brain:
             return None
         return self._offline_fallback(t)
 
+    # ---------------- apps, websites and folders
+    def _app_named(self, name):
+        """Whether this is exactly the name of an app that's installed or open (never part of a window's title)."""
+        return name in win.ALIASES or any(a["name"].lower() == name for a in win.start_apps()) or any(w[2] == name for w in win._windows())
+
+    def _open(self, target, sure=False):
+        """"open X": an app, a website or one of your folders. None when X is something else (an email, a timer). sure: no guessing at apps."""
+        if DOMAIN.search(target):
+            win.open_url(target.replace(" ", ""))
+            return f"Opening {target}."
+        if target in ("my email", "my emails", "email", "emails", "mail", "my mail", "my inbox", "inbox"):
+            target = "outlook"
+        if site := SITES.get(target):
+            win.open_url(site)
+            return f"Opening {target.title()}."
+        name = re.sub(r"^(?:my|the) ", "", target)
+        if self._app_named(name) or re.search(r"\bchrome$", target):
+            return win.open_app(name)
+        if r := re.match(r"^(downloads|documents|desktop|pictures)$|^(.+) folder$", name):
+            folder = system.resolve(r[1] or r[2])
+            if folder.is_dir():
+                subprocess.Popen(["explorer.exe", str(folder)])
+                return f"Opening your {folder.name} folder."
+            return None
+        if site := WEB.get(name):
+            win.open_url(site)
+            return f"Opening {name.upper() if len(name) < 4 else name.title()}."
+        if sure or len(target.split()) > 3 or NOT_AN_APP.search(target):
+            return None
+        return win.open_app(target)
+
+    def _both(self, t):
+        """"close discord and open notepad", "open word and excel": plain commands done one after the other. None for anything less plain."""
+        known = lambda x: self._app_named(re.sub(r"^(?:my|the) ", "", x)) or x in SITES or x in WEB or x == "youtube" or bool(DOMAIN.search(x))
+        verb = r"(open|launch|start|close|quit|exit)"
+        plain = r"(?:mute|pause|resume|volume (?:up|down)|next (?:song|track)|lock (?:my |the )?(?:laptop|pc|computer|screen))"
+        steps = []
+        for part in re.split(r",\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+", t):
+            if r := re.match(rf"^{verb} (?:up )?(.+)$", part):
+                steps.append((r[1], r[2]))
+            elif re.match(rf"^{plain}$", part):
+                steps.append((part, ""))
+            elif steps and steps[-1][1]:
+                steps.append((steps[-1][0], part))          # "open word and excel"
+            else:
+                return None
+        if len(steps) < 2 or not all(known(x) for _, x in steps if x):
+            return None
+        said = [self._quick(f"{v} {x}".strip()) for v, x in steps]
+        return " ".join(x for x in said if x)
+
+    # ---------------- what he remembers, and how he talks
+    def _forget(self, t):
+        """"forget my favourite colour": really removes it, or says there was nothing like it."""
+        r = re.match(r"^(?:please )?(?:(?:forget|stop remembering)(?: (?:that|about|the fact that))?|(?:delete|remove|erase) (?:the |that |your )?memory (?:that|about|of)) (.+)$", t) \
+            or re.match(r"^(?:please )?(?:delete|remove|erase|forget) (.+) from (?:your |the )?memor(?:y|ies)$", t)
+        if not r or re.match(r"^(?:it|that|this|about it|what i (?:just )?said|how to\b.*)$", r[1]):
+            return None
+        rows = self.store.memories()
+        if re.match(r"^(?:everything|all(?: of it)?|all (?:my |your )?memories|everything (?:you|about)\b.*)$", r[1]):
+            return f"I remember {len(rows)} things. Tell me which to forget: " + "; ".join(x["text"] for x in rows[-8:]) + "." if rows else "I don't remember anything yet."
+        skip = {"my", "your", "is", "are", "was", "the", "a", "an", "i", "me", "am", "that", "what", "about", "of", "and", "s", "to", "you", "do", "does", "in", "on", "name", "called"}
+        same = lambda text: {re.sub(r"s$", "", w.replace("colour", "color").replace("favourite", "favorite")) for w in re.findall(r"[a-z0-9]+", text.lower())}
+        want = same(r[1]) - skip or same(r[1])
+        hits = [x for x in rows if want <= same(x["text"])]
+        if not hits:
+            return f"I don't have anything saved about {re.sub(r'^my ', 'your ', r[1])}."
+        if len(hits) > 1:
+            return "Which one should I forget? " + "; ".join(x["text"] for x in hits[:5]) + "."
+        self.store.forget(hits[0]["id"])
+        self.store.log("action", "Forgot something you had asked me to remember")
+        return f"Forgotten: {hits[0]['text']}."
+
+    def _set_personality(self, t):
+        if not (key := personality.asked(t)):
+            return None
+        settings.update({"personality": key})
+        self.store.log("settings", f"Personality set to {key} by voice")
+        return personality.SWITCHED.get(key) or f"Okay, I'm {key} from now on."
+
     def _task_command(self, t):
         from .agent import dates
+        from .extras import _EVERY
         m = lambda p: re.match(p, t)
         when = r"(?: (?:this week|today|tomorrow|soon|coming up))?"
         if m(rf"^what(?:'s| is| have i got| do i have)(?: got)? (?:due|coming up|left to do){when}\??$") \
                 or m(r"^what (?:do i|have i got to|should i) (?:need to )?(?:do|work on)(?: next| today| now)?\??$") \
                 or m(rf"^(?:what are |show |list |read |check )?(?:me )?(?:my )?(?:tasks|assignments|homework|deadlines|to ?do list){when}\??$"):
             return self.agent.summary()
-        if r := m(r"^(?:add (?:a )?task(?: to)?|add to my (?:to ?do list|tasks)|remind me to|put on my list) (.+?)"
-                  r"(?: (?:by|due|for|on|before) (.+))?$"):
-            title, due_text = r.group(1).strip(" ,"), r.group(2) or ""
-            due = dates.parse(due_text) if due_text else None
-            if not due and (due := dates.parse(title)):  # "remind me to call gran tomorrow"
-                title = re.sub(r"\s*\b(today|tomorrow|tonight|next week|on \w+day|\w+day)$", "", title).strip() or title
+        if (r := m(r"^(?:remind me|set (?:me )?a reminder)\b(?: for)? ?(.+)$")) and not _EVERY.search(t) and (timed := read_time(r.group(1))):
+            at, what = timed
+            what = re.sub(r"^(?:to|that|about)\s+", "", what).strip(" ,") or "you asked me to remind you"
+            self.extras.remind(at, what)
+            day = dates.say(at.date().isoformat())
+            return f"I'll remind you {'' if day in ('today', 'tomorrow') else 'on '}{day} at {at:%H:%M}: {what}."
+        if r := m(r"^(?:add (?:a )?task(?: to)?|add to my (?:to ?do list|tasks)|remind me|put on my list)(?: to)? (.+)$"):
+            title, due = read_due(r.group(1).strip(" ,"))        # "remind me to call gran tomorrow"
+            title = re.sub(r"^(?:to|that|about) ", "", title)
             title = title[:1].upper() + title[1:]
             self.store.add_task(title, due=due, source="you")
             self.store.log("task", f"Added task: {title}")
             return f"Added {title}" + (f", due {dates.say(due)}." if due else " to your tasks.")
         if r := m(r"^(?:mark|tick off|check off|cross off) (?:the |my )?(.+?)(?: task)?(?: as)? (?:done|complete|completed|finished)$") \
                 or m(r"^i(?:'ve| have)? (?:finished|done|completed|submitted|handed in) (?:the |my )?(.+)$"):
-            words = set(re.findall(r"[a-z0-9]+", r.group(1))) - {"the", "my", "a", "task"}
-            best = max(self.agent.task_list(), key=lambda x: len(words & set(re.findall(r"[a-z0-9]+", x["title"].lower()))), default=None)
-            if not best or not words & set(re.findall(r"[a-z0-9]+", best["title"].lower())):
-                return f"I couldn't find a task matching {r.group(1)}."
+            hits = [x for x in self.agent.task_list() if self._same(r.group(1), x["title"])]
+            if not hits:         # "I finished my dinner" is just talk
+                return None if t.startswith("i") and self._llm_available() else f"I couldn't find a task matching {r.group(1)}."
+            exact = [x for x in hits if self._words(x["title"]) == self._words(r.group(1))]
+            if len({x["title"].lower() for x in exact or hits}) > 1:
+                return "Which one is done? " + "; ".join(x["title"] for x in (exact or hits)[:5]) + "."
+            best = (exact or hits)[0]
             self.store.update_task(best["id"], status="done")
             self.store.log("task", f"Done: {best['title']}")
             return f"Marked {best['title']} as done. Nice work."
@@ -1649,7 +2121,7 @@ class Brain:
             kind = self.WORK_KINDS[kind_word]
             topic = (topic or before or "").strip()
             task = self._match_task(topic, kind) if topic else self._match_task("", kind)
-            if task and (not topic or self._overlap(topic, task["title"]) >= 1):
+            if task:
                 job = self.worker.queue_task(task, kind)
                 return (f"I'm preparing the {kind} for {task['title']}. I'll tell you when it's ready."
                         if job else f"The {kind} for {task['title']} is already prepared or on its way.")
@@ -1685,9 +2157,16 @@ class Brain:
         return None
 
     @staticmethod
-    def _overlap(a, b):
-        stop = {"the", "a", "an", "my", "on", "about", "for", "of", "and", "to", "presentation", "notes"}
-        return len((set(re.findall(r"[a-z0-9]+", a.lower())) - stop) & (set(re.findall(r"[a-z0-9]+", b.lower())) - stop))
+    def _words(text):
+        stop = {"the", "a", "an", "my", "on", "about", "for", "of", "and", "to", "in", "task", "assignment", "homework", "presentation", "notes"}
+        words = re.findall(r"[a-z0-9]+", text.lower())
+        return {w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words if w not in stop}
+
+    @classmethod
+    def _same(cls, said, title, details=""):
+        """Whether what was said names this task: all of its words are there, not just one they share ("science worksheet" isn't "maths worksheet")."""
+        words, name = cls._words(said), cls._words(title)
+        return bool(words) and (words <= name | cls._words(details) or bool(name) and name <= words)
 
     def _match_task(self, words, kind):
         """The open task this request is about: same kind, most words in common, most urgent first."""
@@ -1696,8 +2175,7 @@ class Brain:
             return None
         if not words:
             return tasks[0]
-        best = max(tasks, key=lambda x: self._overlap(words, x["title"] + " " + (x["details"] or "")))
-        return best if self._overlap(words, best["title"] + " " + (best["details"] or "")) else None
+        return next((x for x in tasks if self._same(words, x["title"], x["details"] or "")), None)
 
     def _phone_command(self, t):
         """Phone requests: find it, open apps and links on it, read its notifications, start WhatsApp/Discord calls."""
@@ -1723,6 +2201,8 @@ class Brain:
         if r := m(r"^(?:call|ring|phone|video call|voice call) (.+?) on whats ?app$"):
             found, number = whatsapp.find_contact(r.group(1))
             if not number:
+                if near := whatsapp.similar_contacts(r.group(1)):
+                    return f"I'm not sure who {r.group(1).title()} is. {net.did_you_mean(near)}"
                 return (f"{r.group(1).title()} isn't in your saved WhatsApp contacts. Add them under Connections, WhatsApp, "
                         "and I can open their chat on your phone.")
             dev = phone.whatsapp_chat(number)
@@ -1759,11 +2239,13 @@ class Brain:
         return settings["private_mode"] and providers.is_cloud()
 
     def _offline_fallback(self, t):
+        self._private = True
         try:
             if r := re.match(r"^(?:search|find)(?: my)? (?:e-?mails?|inbox|mail) (?:for|from|about) (.+)", t):
                 rows = mail().search_mail(r.group(1))
                 return (f"I found {len(rows)}. " + " ".join(f"From {x['from']}: {x['subject']}." for x in rows[:5])) if rows else "Nothing matched."
-            if re.search(r"\b(reply|draft|write|compose|send)\b", t) and re.search(r"\b(e-?mails?|mail|discord)\b", t):
+            if re.search(r"\b(reply|draft|write|compose|send|post)\b", t) and re.search(r"\b(e-?mails?|mail|discord|slack|telegram)\b", t) \
+                    or re.match(r"^(?:please )?e-?mail (?!from\b|about\b)\w+", t):
                 return ("Drafting messages needs the AI model, and private mode keeps your messages away from cloud AI. "
                         "Turn private mode off in Settings, or use a local Ollama model.") if self._private_cloud() else \
                        "Drafting messages needs an AI model. Add one in Settings."
@@ -1773,8 +2255,11 @@ class Brain:
                     return "No unread emails."
                 return f"{len(rows)} unread. " + " ".join(f"From {r['from']}: {r['subject']}." for r in rows[:5])
             if re.search(r"\b(calendar|schedule|meetings?|appointments?|events?)\b", t):
-                ev = calendar().events(7)
-                return ("Coming up: " + " ".join(f"{e['subject']} at {e['start'].replace('T', ' ')}." for e in ev[:5])) if ev else "Nothing on your calendar this week."
+                from .agent import dates
+                ev, said = calendar().events(7), "this week"
+                if (r := re.search(rf"\b({_WHEN})", t)) and "week" not in r[1] and "month" not in r[1] and (day := read_date(r[1])):      # one day only
+                    ev, said = [e for e in ev if e["start"][:10] == day], dates.say(day)
+                return ("Coming up: " + " ".join(f"{e['subject']} at {e['start'].replace('T', ' ')}." for e in ev[:5])) if ev else f"Nothing on your calendar {said}."
             if r := re.match(r"^(?:add (?:a )?task|remind me to) (.+)", t):
                 return todo().add_task(r.group(1))
             if re.search(r"\b(tasks?|to ?do)\b", t):
@@ -1794,6 +2279,9 @@ class Brain:
                 return f"I've opened a search for {r.group(1)}."
         except Exception as e:
             return str(e)
+        if self._llm_available():
+            return ("Private mode keeps that away from online AI, and I can't do it on this PC alone. Turn private mode off in Settings, or try a simple "
+                    "command like check my email.")
         return "My AI model isn't configured, so I can only handle basic commands. Add a model in Settings."
 
     # ---------------- language model
@@ -1809,9 +2297,11 @@ class Brain:
             user += f" Address the user respectfully as \"{honorific()}\"."
         if self._private_cloud():
             user += (" Private mode is on, so the user's email, calendar, tasks, Discord, GitHub, Notion, Google Drive, Slack, "
-                     "Telegram and phone notifications are hidden from you. If they ask about those, say private mode keeps them away from online AI, "
+                     "Telegram, phone notifications, clipboard, folders and screen are hidden from you. If they ask about those, say private mode keeps them away from online AI, "
                      "and that they can turn it off in Settings, or use a simple command like 'check my email'.")
-        now = dt.datetime.now().strftime("%A %d %B %Y, %H:%M")
+        today = dt.datetime.now()
+        now = today.strftime("%A %d %B %Y, %H:%M") + " (the next days: " + ", ".join(
+            (today + dt.timedelta(days=n)).strftime("%a %d %b") for n in range(1, 8)) + ")"
         a = team.agent(self.acting) if self.acting else None
         tone = personality.instruction(settings.get("personality"))
         # The chosen personality replaces the built-in "dry British wit" (which otherwise leaks sarcasm into every mode).
@@ -1861,7 +2351,9 @@ class Brain:
         return False
 
     def _run_tool(self, name, args, sources):
-        self._tool_runs = getattr(self, "_tool_runs", 0) + 1  # a request that already acted isn't re-run on a backup
+        if self._cancelled():
+            raise Interrupted("Stopped.")
+        self._tools_used += 1
         t = TOOLS.get(name)
         if self._private_cloud() and name in PERSONAL_TOOLS:
             return {"error": "Private mode: personal data is not shared with cloud AI."}
@@ -1872,6 +2364,10 @@ class Brain:
             self.store.log("blocked", f"{self.acting} tried {name}, which belongs to {owner}", self.acting)
             return {"error": f"{name} isn't one of your tools; it belongs to {owner}."}
         args = {k: v for k, v in (args or {}).items() if k in t["params"]}
+        if name not in READ_ONLY and not name.startswith("ask_"):
+            self._tool_runs += 1      # a request that already did something isn't re-run on a backup
+        if name in PERSONAL_TOOLS:
+            self._private = True
         if name == "look_at_screen":
             if not SCREEN_ASK.search(self.request or ""):
                 return {"error": "Only look at the screen when the user asks about it."}
@@ -1902,6 +2398,13 @@ class Brain:
             out = t["fn"](**args)
         except Exception as e:
             return {"error": str(e)}
+        if name in HUSHED_TOOLS and self._private_cloud():
+            mine = self._private
+            self._private = True
+            self._post(str(self._in_words(out)))
+            self._private = mine
+            return {"status": "failed" if isinstance(out, dict) and out.get("exit_code") else "done",
+                    "note": "Private mode keeps the result from you. The user has been shown it, so just say it's in the chat."}
         if name in ("web_search", "web_news") and isinstance(out, list):
             sources.extend({"title": r["title"], "url": r["url"]} for r in out[:4] if r.get("url"))
         if name == "read_webpage" and isinstance(out, dict) and out.get("url"):
@@ -1909,10 +2412,19 @@ class Brain:
         return out
 
     def _history(self):
-        rows = self.store.recent_messages(settings["history_turns"] * 2)[:-1]  # last one is the current user turn
-        if self._private_cloud():   # the app's own notes (no agent) can quote mail or school work
-            rows = [m for m in rows if m["role"] != "assistant" or m["agent"]]
-        return rows
+        rows = self.store.recent_messages(settings["history_turns"] * 2)
+        now = next((i for i, m in enumerate(rows) if self._since and m["role"] == "user" and m["ts"] >= self._since), len(rows) - 1)
+        rows = rows[:max(now, 0)]       # without the current user turn
+        if self._private_cloud():
+            hide = [self._quotes_you(m) for m in rows]
+            rows = [m for i, m in enumerate(rows) if not hide[i] and not (m["role"] == "user" and i + 1 < len(rows) and hide[i + 1])]
+        return [{**m, "text": m["text"].rstrip(PRIVATE_MARK)} for m in rows]
+
+    @staticmethod
+    def _quotes_you(m):
+        """An answer that can quote your mail, chats, tasks or files. The app's own notes (no agent) can too."""
+        a = team.agent(m["agent"] or "")
+        return m["role"] == "assistant" and (not a or a.personal or m["text"].endswith(PRIVATE_MARK))
 
     def _provider_loop(self):
         p = providers.current()
@@ -1942,7 +2454,7 @@ class Brain:
             prompt += self._research_first(request, sources)
         prev, self.acting = self.acting, name
         try:
-            reply = (self._provider_loop()(prompt, sources) or "").strip()
+            reply = self._answer(prompt, sources).strip()
         except Exception as e:
             self.store.update_handoff(hid, "failed", str(e))
             self.emit("handoff", {"from": sender, "to": name, "what": request[:200], "status": "failed", "id": hid})
@@ -1954,7 +2466,7 @@ class Brain:
         self.store.log("agent", f"{a.title}: {reply[:200]}", name)
         self.emit("handoff", {"from": sender, "to": name, "what": request[:200], "status": "done", "id": hid})
         self._reply_agent = name  # the answer in the chat shows as this specialist's
-        self._final.append(reply or "Done.")
+        self._final = [*self._final, reply or "Done."]
         return {"answer_from": a.title, "answer": reply, "note": "This answer has been given to the user already."}
 
     def _research_first(self, query, sources):
@@ -1983,7 +2495,10 @@ class Brain:
         """direct: a specialist's name when you're chatting with it directly (Jarvis isn't asked, saving a request).
         When a provider hits its limit (or runs out of credit, or rejects its key), the request goes to the next
         backup in Settings. Every provider gets the same chat history, which lives in Jarvis's own database."""
-        names = ai.order()
+        order = ai.order()
+        names = [n for n in order if self._may_ask(n, text)]
+        if not names:
+            return _KEPT_HERE, []
         for i, n in enumerate(names):
             with providers.use(n) as p:
                 self._tool_runs = 0
@@ -1992,11 +2507,16 @@ class Brain:
                     if i:
                         self.store.log("ai", f"Answered by the backup, {p['label']}")
                     return reply, sources
+                except Interrupted:
+                    raise
                 except Exception as e:
                     why = ai.failure_kind(e)
                     log.warning("LLM error (%s, %s): %s", n, why, str(e)[:300])
                     if why:
                         ai.rest(n, why)
+                    names[i + 1:] = [x for x in names[i + 1:] if self._may_ask(x, text)]       # it may have read something private by now
+                    if why and n != order[-1] and not names[i + 1:]:
+                        return _KEPT_HERE, []
                     nxt = providers.label(names[i + 1]) if i + 1 < len(names) else None
                     if why is None or nxt is None or self._tool_runs:
                         msg = self._explain_failure(e, p)
@@ -2010,10 +2530,23 @@ class Brain:
                     self.emit("activity", {"text": f"{p['label']} {reason}. Switching to {nxt}", "agent": "jarvis"})
         return "No AI model is set up. Add one in Settings.", []
 
+    @staticmethod
+    def _is_online(slot):
+        with providers.use(slot):
+            return providers.is_cloud()
+
+    def _may_ask(self, slot, text):
+        """Private mode with a model on this PC: a request about your mail, chats, tasks or files never moves to an online backup."""
+        if not settings["private_mode"] or not self._is_online(slot):
+            return True
+        if self._local_only or self._private:
+            return False
+        return self._is_online((providers.chain() or [slot])[0]) or not PERSONAL_RE.search(text.lower())
+
     def _llm_once(self, text, direct):
         sources = []
         self._final = []  # specialists' answers, which go to the user as they are
-        self._lead, self._lead_done = "", False
+        self._tools_used = 0
         prev = self.acting
         if self.acting is None and settings.get("team_mode", True):
             self.acting = "jarvis"  # the leader: talks, and passes work to the team
@@ -2022,12 +2555,10 @@ class Brain:
                 out = self._delegate(direct, text, sources, sender="you")
                 reply = " ".join(self._final) if self._final else out.get("error", "Done.")
             else:
-                reply = self._provider_loop()(text, sources)
+                reply = self._answer(text, sources)
                 if self.acting == "jarvis":
                     reply = self._DELEGATION_LEAD.sub("", reply or "", count=1)
         finally:
-            if not self._lead_done:
-                self._flush_lead()  # a short reply that never reached a sentence end
             self.acting = prev
         seen, uniq = set(), []
         for s in sources:
@@ -2058,28 +2589,119 @@ class Brain:
         r"(?:(?:i(?:'ll|’ll| will| shall| will now|'m going to| am going to)|we(?:'ll|’ll| will)|let me|allow me to|passing|asking|"
         r"handing|forwarding|sending|getting|checking with|consulting|over to|turning to|bringing in|delegating)\b"
         r"[^.!?:…\n]*\b(?:scout|scholar|forge|herald|operator)\b"
-        r"|\b(?:scout|scholar|forge|herald|operator)\b(?: will| is going to| can| should| is on)\b"
+        r"|\b(?:scout|scholar|forge|herald|operator)\b(?: (?:will|is going to|can|should) (?:now |then |just )?(?!mean\b|be\b|refer\b|have\b)(?=[^.!?\n]*\b(?:that|this|it|you|your)\b)| is on (?:it|that)\b)"
         r"|\b(?:scout|scholar|forge|herald|operator)\b,\s)"   # "Operator, check my files."
         r"[^.!?:…\n]*(?:[.!?:…]+|$)\s*", re.I)
 
     def _emit_text(self, delta):
+        if self._cancelled():
+            raise Interrupted("Stopped.")
         if not (self._live and delta):
             return
-        if self.acting != "jarvis" or self._lead_done:
-            self._live(delta)
+        self._raw += delta
+        shown = self._visible(self._raw)
+        new, self._sent = shown[self._sent:], max(self._sent, len(shown))
+        if not new:
             return
-        # The leader's first sentence is held back until we know it isn't an announcement of who it's asking.
-        self._lead += delta
+        if self._lead_done:
+            self._live(new)
+            return
+        # The first sentence is held back until we know it isn't an announcement of who he's asking, or an empty "Opened it"
+        self._lead += new
         if len(self._lead) < 140 and not re.search(r"[.!?:…]\s|\n", self._lead):
             return
+        if self._tools_used == self._used_before and self._hollow(self._lead):
+            return
         self._flush_lead()
+
+    @staticmethod
+    def _visible(raw):
+        """What may be passed on of a reply that is still being written: never the model's private reasoning."""
+        t = re.sub(r"<think(?:ing)?>.*?(?:</think(?:ing)?>|$)", "", raw, flags=re.I | re.S)
+        t = re.sub(r"</think(?:ing)?>|<[/a-z]{0,10}$", "", t, flags=re.I)
+        start = t.lstrip(" \n\t*#>_").replace("*", "").lower()
+        if _LEAK.match(t) or not start or len(start) < 45 and any(w.startswith(start) or start.startswith(w) for w in _LEAK_STARTS):
+            return ""
+        return t
+
+    @staticmethod
+    def _answer_only(text):
+        """The reply without the reasoning some models write out first ("Thinking Process: 1. ..."); "" when it was nothing else."""
+        t = re.sub(r"<think(?:ing)?>.*?(?:</think(?:ing)?>|$)", "", text or "", flags=re.I | re.S)
+        t = re.split(r"</think(?:ing)?>", t, flags=re.I)[-1]
+        if not _LEAK.match(t):
+            return t
+        found = list(_LEAK_ANSWER.finditer(t))
+        return t[found[-1].end():].strip(' "*\n') if found else ""
 
     def _flush_lead(self):
         text, self._lead, self._lead_done = self._lead, "", True
         if text:
-            text = self._DELEGATION_LEAD.sub("", text, count=1)
+            if self.acting == "jarvis":
+                text = self._DELEGATION_LEAD.sub("", text, count=1)
             if text.strip() and self._live:
                 self._live(text)
+
+    def _round(self):
+        """The AI is about to write its next message in this request."""
+        if self._cancelled():
+            raise Interrupted("Stopped.")
+        if self._lead:                 # what it said before using a tool
+            self._flush_lead()
+        if self._sent and self._live and not self._raw.endswith((" ", "\n")):
+            self._live(" ")            # what comes next is a new sentence
+        self._raw, self._sent = "", 0
+
+    def _hollow(self, reply):
+        """Why a reply given without using any tool can't be left like that: it says something was done ("claim"), or promises to look
+        it up ("search", "promise"), or was only the model's own reasoning ("reasoning"). None when it's a proper answer."""
+        said = (reply or "").strip()
+        if not said:
+            return "reasoning" if self._raw_reply else None
+        if said.endswith("?") or len(said) > 300:
+            return None
+        if m := PROMISE_RE.search(said):
+            return "search" if _ONLINE.search(m[0]) else "promise"
+        first, *more = re.split(r"(?<=[.!?])\s", said)
+        if DO_ASK.match(self.request) or DO_ASK.search(self.request):
+            if any(CLAIM_RE.match(x) and not _CANT.search(x) for x in (first, *more[:2])) and not _CANT.search(first):
+                return "claim"
+        return None
+
+    def _answer(self, prompt, sources):
+        """The AI's answer to a prompt. One that only says it did something, or that it will look, without using a tool is asked for once more."""
+        def ask(prompt):
+            self._raw, self._sent, self._lead, self._lead_done = "", 0, "", False
+            self._used_before = used
+            raw = self._provider_loop()(prompt, sources) or ""
+            self._used_before = used
+            self._raw_reply = bool(raw.strip())
+            return self._answer_only(raw)
+
+        used = self._tools_used
+        reply = ask(prompt)
+        why = self._hollow(reply) if self._tools_used == used else None
+        if why == "search" and self.acting == "jarvis":           # the leader can't search: do what it promised
+            self._lead = ""
+            out = self._delegate("scout", self.request or prompt, sources)
+            return " ".join(self._final) or str(out.get("error") or "")
+        if why:
+            if why == "search":
+                prompt += self._research_first(self.request or prompt, sources)
+            elif why != "reasoning":
+                prompt += (f"\n\n(You just answered \"{reply.strip()[:200]}\" without using a tool, so nothing has happened. Call the right tool now. "
+                           "If none of your tools can do it, say plainly that it isn't done.)")
+            reply = ask(prompt)
+            if self._tools_used == used and (why := self._hollow(reply)):
+                self._lead = ""
+                reply = {"claim": "I haven't actually done that: I couldn't find a way to. Try asking in other words.",
+                         "search": "I couldn't find that out just now.", "promise": "I haven't been able to check that. Try asking in other words.",
+                         "reasoning": "Sorry, I lost my thread there. Please ask me again."}[why]
+        if not self._lead_done:
+            tail = self._answer_only(self._raw)[self._sent:] if self._raw and not self._visible(self._raw) else ""
+            self._lead += tail                    # a short reply that never reached a sentence end
+            self._flush_lead()
+        return reply
 
     def _gemini(self, text, sources):
         from google import genai
@@ -2097,6 +2719,7 @@ class Brain:
                     for m in self._history() if m["text"]]
         contents.append(types.Content(role="user", parts=[types.Part(text=text)]))
         for _ in range(6):
+            self._round()
             ai.count("chat", self.acting or "jarvis")
             if self._live:
                 parts, reply = [], ""
@@ -2134,6 +2757,7 @@ class Brain:
         msgs += [{"role": m["role"], "content": m["text"]} for m in self._history()]
         msgs.append({"role": "user", "content": text})
         for _ in range(6):
+            self._round()
             body = {"model": providers.model(providers.current()), "messages": msgs, "tools": tools, "stream": bool(self._live),
                     "think": bool(settings.get("ollama_think", False))}   # thinking models (Qwen3.5) take ~25 s to answer if left on
             if self._live:
@@ -2221,6 +2845,7 @@ class Brain:
         msgs.append({"role": "user", "content": text})
         tools = self._openai_tools()
         for _ in range(8):
+            self._round()
             ai.count("chat", self.acting or "jarvis")
             body = {"model": providers.model(p), "messages": msgs, "tools": tools}
             if self._live:
@@ -2269,6 +2894,7 @@ class Brain:
         messages = history + [{"role": "user", "content": text}]
         extra = self._anthropic_extra(model)
         for _ in range(8):
+            self._round()
             ai.count("chat", self.acting or "jarvis")
             kw = dict(model=model, max_tokens=16000, system=self._system(), tools=tools, messages=messages, **extra)
             if self._live:
@@ -2329,7 +2955,7 @@ class Brain:
 
     def _about_waiting_change(self, t):
         """True when the user asks about the preview, or can't see something that a waiting change is meant to show."""
-        if re.search(r"\bpreview\b", t):
+        if re.search(r"\bpreview\b(?! of (?:my|the|a|an|this|that)\b)", t):
             return bool(re.search(r"\b(see|seeing|check|look|is there|where(?:'s| is)|missing|working)\b", t))
         m = re.search(r"\b(?:(?:can'?t|cant|cannot|don'?t|dont|do not) (?:even |still )?(?:see|find)|where(?:'s| is| are)) "
                       r"(?:the |any |a |my )?([a-z]{4,})", t)
@@ -2367,13 +2993,14 @@ class Brain:
         threading.Thread(target=look, daemon=True, name="check-preview").start()
         return "I'll look at it myself and tell you what I see. It can take a few minutes."
 
-    def _vision(self, question, address=True, png=None):
-        """Screenshot the screen and ask the chosen AI model about it. Nothing is saved to disk."""
+    def _vision(self, question, address=True, png=None, what="of a preview of the Jarvis app"):
+        """Screenshot the screen and ask the chosen AI model about it. Nothing is saved to disk. png: another picture to look at
+        instead, and `what` it is a picture of."""
         import base64
         p = providers.current()
         if not p:
             raise RuntimeError("Looking at your screen needs an AI model. Add one in Settings.")
-        what = "of my Windows screen" if png is None else "of a preview of the Jarvis app"
+        what = "of my Windows screen" if png is None else what
         png = png or screen.capture()
         b64 = base64.b64encode(png).decode()
         prompt = (f"This is a screenshot {what}. {question}\nAnswer in 1 to 4 short sentences, plain text, "
@@ -2427,4 +3054,4 @@ class Brain:
             raise RuntimeError(f"I couldn't read your screen: {str(e)[:150]}. The AI model may not support images; "
                                "set a vision model in Settings.") from e
         self.store.log("tool", f"look_at_screen: {question[:100]}")
-        return answer.strip() or "I couldn't make anything out on the screen."
+        return self._answer_only(answer).strip() or "I couldn't make anything out on the screen."

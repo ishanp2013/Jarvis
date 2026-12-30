@@ -48,6 +48,8 @@ window.onJarvis = (kind, d) => {
 let wakePhrase = "Hey Jarvis";
 // True when Jarvis is waiting for the wake word (not in press-and-talk mode).
 const wakeListening = () => S.wake_word_enabled && S.input_mode !== "push_to_talk";
+// How to get his attention right now: the wake word, the talk key, or neither.
+const callHim = () => wakeListening() ? `Say "${wakePhrase}"` : S.input_mode === "push_to_talk" && pttLabel ? `Hold ${pttLabel} and speak` : "";
 
 function setGame(on) {
   window.gameMode = !!on;
@@ -60,9 +62,9 @@ function setState(s) {
   state = s;
   $("#state-label").textContent = window.gameMode && s === "idle" ? "Game mode" : LABELS[s] || s;
   $("#st-state").textContent = s;
-  const hints = { listening: "Go ahead…", speaking: `Say "${wakePhrase}" or press Stop to interrupt.`,
+  const hints = { listening: "Go ahead…", speaking: `${callHim() ? callHim() + " or p" : "P"}ress Stop to interrupt.`,
     idle: window.gameMode ? "Listening is paused while you play. Type below, or press the Game mode chip."
-      : micOn ? `Say "${wakePhrase}", or press Talk.` : "Microphone is off. Type below or turn the mic on." };
+      : micOn ? `${callHim() ? callHim() + ", or p" : "P"}ress Talk.` : "Microphone is off. Type below or turn the mic on." };
   $("#hint").textContent = hints[s] || "";
   if (s === "idle") $("#st-activity").textContent = "-";
 }
@@ -162,17 +164,21 @@ function renderChannelHead() {
   }
 }
 
+let opening = 0, early = null;   // which chat is being opened, and what arrived in it meanwhile
 async function selectChannel(id) {
-  channel = id;
+  const mine = ++opening;
+  channel = id; early = [];
   $$("#channels .chan").forEach((b) => { b.classList.toggle("active", b.dataset.chan === id); if (b.dataset.chan === id) b.classList.remove("unread"); });
   renderChannelHead();
   const chat = $("#chat"); chat.innerHTML = "";
   $("#ask-input").placeholder = id === "jarvis" || id === "team" ? "Ask Jarvis anything…  (Esc stops him)" : `Message ${agentOf(id).title} directly…`;
-  if (id === "team") {
-    (await api.team_feed()).forEach(addFeedItem);
-  } else {
-    (await api.chat_history(id)).forEach(addMessage);
-  }
+  let rows;
+  try { rows = await (id === "team" ? api.team_feed() : api.chat_history(id)); }
+  finally { if (mine === opening && !rows) early = null; }
+  if (mine !== opening) return;   // another chat was picked while this one loaded
+  const waiting = early.filter((m) => !rows.slice(-10).some((r) => r.text === m.text)); early = null;
+  rows.forEach(id === "team" ? addFeedItem : addMessage);
+  waiting.forEach(id === "team" ? addFeedItem : addMessage);
   $("#channel-body").scrollTop = 1e9;
 }
 
@@ -194,6 +200,7 @@ function onHandoff(h) {
 }
 
 function addFeedItem(f) {
+  if (early) { early.push(f); return; }
   const el = document.createElement("div"); el.className = "feed " + f.kind;
   const from = f.from === "you" ? { title: "You", color: "#e8e8e8" } : agentOf(f.from);
   el.style.setProperty("--c", from.color);
@@ -217,6 +224,7 @@ function addFeedItem(f) {
 }
 
 function addMessage(m) {
+  if (early) { early.push(m); return; }
   const el = document.createElement("div");
   el.className = "msg " + m.role;
   if (m.role === "assistant") {
@@ -263,6 +271,7 @@ const FIELD_LABELS = { to: "To", subject: "Subject", body: "Message", text: "Mes
 const READONLY = ["replying_to", "windows", "id", "job", "change", "summary", "files", "tests", "full_path"];
 
 function showApproval(p) {
+  if (document.getElementById("ap-" + p.id)) return;
   const card = document.createElement("div");
   card.className = "approval"; card.id = "ap-" + p.id;
   const h = document.createElement("h4"); h.textContent = p.title + ": needs your approval"; card.appendChild(h);
@@ -297,11 +306,24 @@ function showApproval(p) {
   const no = document.createElement("button"); no.textContent = "Cancel"; no.className = "ghost";
   const yes = document.createElement("button"); yes.className = "go";
   yes.textContent = p.tool.startsWith("email") || p.tool === "discord_post" ? "Approve & send" : "Approve";
-  no.onclick = () => api.reject(p.id);
+  // The card normally goes when "approval_done" arrives. If it's still here after the reply, its request has gone (or still waits).
+  const answer = async (send) => {
+    const label = yes.textContent;
+    yes.disabled = no.disabled = true; yes.textContent = "Working…";
+    let gone = false, said = "";
+    try {
+      said = await send();
+      await new Promise((r) => setTimeout(r, 400));
+      gone = !card.isConnected || !(await api.init()).pending.some((x) => x.id === p.id);
+    } catch (e) { said = e.message; }
+    if (!card.isConnected) return;
+    if (gone) card.remove(); else { yes.disabled = no.disabled = false; yes.textContent = label; }
+    toast(said);
+  };
+  no.onclick = () => answer(() => api.reject(p.id));
   yes.onclick = () => {
-    yes.disabled = true; yes.textContent = "Working…";
     const edits = {}; for (const [k, el] of Object.entries(inputs)) edits[k] = el.value;
-    api.approve(p.id, edits);
+    answer(() => api.approve(p.id, edits));
   };
   if (p.tool === "builder_apply" && api.builder_preview) {      // a phone has no builder_preview: it opens on the laptop
     const see = document.createElement("button"); see.textContent = "Try it (opens in browser)"; see.className = "ghost";
@@ -319,14 +341,32 @@ function showApproval(p) {
 
 function doneApproval(d) { const el = $("#ap-" + d.id); if (el) el.remove(); }
 
-// Messages from the app (an error, "ID saved" and so on) go into the open chat, so the user can reply to them.
+// Messages from the app (an error, "ID saved" and so on) go into the open chat, so the user can reply to them,
+// and in the corner too when that chat isn't on the screen.
 async function toast(text) {
   if (!text) return;
+  const seen = channel !== "team" && !$("#tab-chat").classList.contains("hidden");
+  if (!seen) popup(String(text));
   try { if (api.note && await api.note(String(text), channel === "team" ? "jarvis" : channel) === true) return; } catch {}
-  popup(String(text));   // couldn't reach the chat: show it in the corner instead
+  if (seen) popup(String(text));   // couldn't reach the chat
 }
+// A button whose request failed must not just do nothing.
+window.addEventListener("unhandledrejection", (e) => { if (e.reason && e.reason.message) popup(e.reason.message); });
+
+// After the connection dropped for a moment: whatever was sent meanwhile was missed, so fetch it.
+window.onJarvisReconnect = async () => {
+  if (!booted || !api) return;
+  try {
+    const init = await api.init(), waiting = new Set(init.pending.map((p) => "ap-" + p.id));
+    $$("#approvals .approval").forEach((el) => { if (!waiting.has(el.id)) el.remove(); });
+    init.pending.forEach(showApproval);
+    setMic(init.mic); setGame(init.integrations.game_mode.on); setState(init.state);
+    await selectChannel(channel);
+  } catch (e) { console.warn("catching up", e); }
+};
 
 function popup(text) {
+  if ([...$("#toasts").children].some((t) => t.textContent === text)) return;
   const t = document.createElement("div"); t.className = "toast"; t.textContent = text;
   $("#toasts").appendChild(t); setTimeout(() => t.remove(), 7000);
 }
@@ -363,7 +403,7 @@ function setupKeyCapture() {
     held.sort((a, b) => MODIFIER_CODES.includes(b) - MODIFIER_CODES.includes(a));
     const key = held.join("+"); held = []; finish();
     const r = await api.set_ptt_key(key);
-    if (r.ok) { S.ptt_key = r.key; box.value = r.label; status.textContent = `Hold ${r.label}, speak, then let go.`; }
+    if (r.ok) { S.ptt_key = r.key; box.value = pttLabel = r.label; setState(state); status.textContent = `Hold ${r.label}, speak, then let go.`; }
     else { box.value = pttLabel; status.textContent = r.error; }
   };
   btn.onclick = () => {
@@ -375,16 +415,27 @@ function setupKeyCapture() {
 }
 let pttLabel = "";
 
+// The number in a box, kept within its limits; null when the box is empty.
+function numberIn(el) {
+  const v = parseFloat(el.value);
+  if (Number.isNaN(v)) return null;
+  return Math.min(el.max === "" ? v : +el.max, Math.max(el.min === "" ? v : +el.min, v));
+}
+
 function bindSettings() {
   $$("[data-set]").forEach((el) => {
     const k = el.dataset.set;
     if (el.type === "checkbox") el.checked = !!S[k]; else setValue(el, S[k] ?? "");
     el.addEventListener("change", async () => {
       let v = el.type === "checkbox" ? el.checked : el.value.trim();
-      if (el.type === "range" || el.type === "number") v = parseFloat(v);
+      if (el.type === "range" || el.type === "number") {
+        v = numberIn(el);
+        setValue(el, v ?? S[k] ?? "");       // an emptied box goes back to what it was
+        if (v === null) return;
+      }
       S = await api.save_settings({ [k]: v });
       $$(`[data-set="${k}"]`).forEach((o) => { if (o !== el && o.type !== "checkbox") setValue(o, S[k] ?? ""); });
-      applyShow(); refreshChips();
+      applyShow(); refreshChips(); setState(state);
       if (k === "ms_client_id") refreshIntegrations();
     });
   });
@@ -496,14 +547,15 @@ async function refreshChips(secrets) {
   $$("[data-secret]").forEach((i) => { if (secrets[i.dataset.secret]) i.placeholder = "saved securely (paste to replace)"; });
 }
 
+const EXPIRED = "Sign-in expired. Sign in again.";
 async function refreshIntegrations(integ) {
   integ = integ || await api.integrations();
   const rows = [
-    ["Outlook.com / To Do", integ.microsoft.connected ? ["ok", "connected"] : integ.microsoft.configured ? ["warn", "not signed in"] : ["muted", "not set up"]],
+    ["Outlook.com / To Do", integ.microsoft.expired ? ["warn", "sign in again"] : integ.microsoft.connected ? ["ok", "connected"] : integ.microsoft.configured ? ["warn", "not signed in"] : ["muted", "not set up"]],
     ["Classic Outlook", integ.outlook_classic.connected ? ["ok", "enabled"] : integ.outlook_classic.available ? ["muted", "off"] : ["muted", "not installed"]],
     ["Discord bot", integ.discord.connected ? ["ok", `${integ.discord.channels.length} channels`] : ["muted", "not connected"]],
-    ["Gmail / Google", integ.google.connected ? ["ok", "connected"] : integ.google.configured ? ["warn", "not signed in"] : ["muted", "not set up"]],
-    ["Google Classroom", integ.classroom.connected ? ["ok", "connected"] : ["muted", "not connected"]],
+    ["Gmail / Google", integ.google.expired ? ["warn", "sign in again"] : integ.google.connected ? ["ok", "connected"] : integ.google.configured ? ["warn", "not signed in"] : ["muted", "not set up"]],
+    ["Google Classroom", integ.classroom.expired ? ["warn", "sign in again"] : integ.classroom.connected ? ["ok", "connected"] : ["muted", "not connected"]],
     ["GitHub", integ.github.connected ? ["ok", "connected"] : ["muted", "not connected"]],
     ["Notion", integ.notion.connected ? ["ok", "connected"] : ["muted", "not connected"]],
     ["Slack", integ.slack.connected ? ["ok", "connected"] : ["muted", "not connected"]],
@@ -527,15 +579,15 @@ async function refreshIntegrations(integ) {
     li.children[1].textContent = txt; li.children[1].className = cls;
     $("#integrations").appendChild(li);
   }
-  $("#ms-status").textContent = integ.microsoft.connected ? "Signed in" : "Not signed in";
+  $("#ms-status").textContent = integ.microsoft.expired ? EXPIRED : integ.microsoft.connected ? "Signed in" : "Not signed in";
   $("#classic-toggle").checked = integ.outlook_classic.connected;
   $("#classic-toggle").disabled = !integ.outlook_classic.available;
   if (!integ.outlook_classic.available) $("#classic-status").textContent = "Classic Outlook isn't installed.";
   $("#discord-status").textContent = integ.discord.connected ? "Connected" : "Not connected";
-  $("#google-status").textContent = integ.google.connected ? "Signed in" : integ.google.configured ? "Not signed in" : "Add your OAuth client ID and secret first";
+  $("#google-status").textContent = integ.google.expired ? EXPIRED : integ.google.connected ? "Signed in" : integ.google.configured ? "Not signed in" : "Add your OAuth client ID and secret first";
   $("#github-status").textContent = integ.github.connected ? "Connected" : "Not connected";
-  $("#classroom-status").textContent = integ.classroom.connected ? "Connected" : "Not connected";
-  renderDiscordChannels(null, integ.discord.channels);
+  $("#classroom-status").textContent = integ.classroom.expired ? EXPIRED : integ.classroom.connected ? "Connected" : "Not connected";
+  renderDiscordChannels(null, integ.discord.channels, integ.discord.connected);
   $$("[data-service]").forEach((card) => {
     card.querySelector("[data-status]").textContent = integ[card.dataset.service].connected ? "Connected" : "Not connected";
   });
@@ -556,14 +608,17 @@ async function refreshIntegrations(integ) {
   setGame(integ.game_mode.on);
   wakePhrase = integ.wake.phrase; $("#st-wake").textContent = `"${wakePhrase}"`;
   if (integ.ptt) { pttLabel = integ.ptt.label; if (!capturingKey) $("#ptt-key").value = pttLabel; }
+  setState(state);   // the hint names the wake word or the talk key
   const builtIn = ["hey_jarvis", "alexa", "hey_mycroft", "hey_rhasspy"].includes(integ.wake.model);
   $("#wake-model").value = builtIn ? integ.wake.model : "custom";
   $("#wake-custom").classList.toggle("hidden", builtIn);
   if (!builtIn) { $("#wake-path").value = integ.wake.model; $("#wake-label").value = S.wake_phrase_label || ""; }
 }
 
-function renderDiscordChannels(all, chosen) {
+let savingChannels = Promise.resolve();
+function renderDiscordChannels(all, chosen, connected) {
   const box = $("#discord-channels");
+  if (!all && connected && box.querySelector("input")) return;    // the tick boxes are open: leave them as you ticked them
   if (!all) {
     box.innerHTML = chosen.length ? "<p class='muted'>Selected: " + chosen.map((c) => "#" + c.name).join(", ").replace(/</g, "") + "</p>" : "";
     return;
@@ -575,7 +630,7 @@ function renderDiscordChannels(all, chosen) {
     const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = ids.has(c.id);
     cb.onchange = () => {
       const sel = all.filter((x, i) => box.querySelectorAll("input")[i].checked).map((x) => ({ id: x.id, name: x.name }));
-      api.discord_set_channels(sel).then(() => refreshIntegrations());
+      savingChannels = savingChannels.catch(() => {}).then(() => api.discord_set_channels(sel)).then(() => refreshIntegrations());   // one at a time, so the last tick wins
     };
     lab.append(cb, document.createTextNode(` ${c.guild} › #${c.name}`));
     box.appendChild(lab);
@@ -813,11 +868,13 @@ function renderFocus(st, fillFields) {
     $("#focus-count").textContent = `${st.blocked.apps} apps, ${st.blocked.sites} sites`;
     $("#focus-exc").textContent = st.approvals_left;
   }
-  if (fillFields) {
+  if (fillFields === true) {      // "lists" leaves the minutes, mode and strictness you picked alone
     $("#focus-minutes").value = st.minutes || 45;
     $("#focus-mode").value = st.mode;
     $("#focus-strict").checked = st.strict;
     $("#focus-toasts").checked = st.pause_notifications;
+  }
+  if (fillFields) {
     for (const k of ["block_apps", "block_sites", "allow_apps", "allow_sites"]) $("#fl-" + k).value = (st.lists[k] || []).join("\n");
     $("#focus-pk-state").textContent = st.has_passkey ? "A passkey is set." : "No passkey yet: in strict mode the long puzzle is the only way out. Set one below.";
     $("#pk-old-row").classList.toggle("hidden", !st.has_passkey);
@@ -851,18 +908,18 @@ function setupFocus() {
   const saveLists = async () => {
     await api.focus_save_lists({ block_apps: $("#fl-block_apps").value, block_sites: $("#fl-block_sites").value,
                                  allow_apps: $("#fl-allow_apps").value, allow_sites: $("#fl-allow_sites").value });
-    loadFocus(true);
+    loadFocus("lists");
   };
   ["block_apps", "block_sites", "allow_apps", "allow_sites"].forEach((k) => $("#fl-" + k).addEventListener("change", saveLists));
   for (const which of ["block", "allow"]) {
     $("#fa-" + which + "-btn").onclick = async () => {
       const r = await api.focus_add("site", $("#fa-" + which).value, which);
-      if (r.ok) { $("#fa-" + which).value = ""; loadFocus(true); } else toast(r.error);
+      if (r.ok) { $("#fa-" + which).value = ""; loadFocus("lists"); } else toast(r.error);
     };
   }
   const addApp = (which) => async () => {
     const v = $("#fa-app").value; if (!v) return;
-    const r = await api.focus_add("app", v, which); if (r.ok) loadFocus(true); else toast(r.error);
+    const r = await api.focus_add("app", v, which); if (r.ok) loadFocus("lists"); else toast(r.error);
   };
   $("#fa-app-block").onclick = addApp("block"); $("#fa-app-allow").onclick = addApp("allow");
   api.running_apps().then((apps) => {
@@ -876,7 +933,8 @@ function setupFocus() {
   }).catch(() => {});
 
   $("#focus-start").onclick = async () => {
-    const mode = $("#focus-mode").value, minutes = parseInt($("#focus-minutes").value, 10) || 45;
+    const mode = $("#focus-mode").value, minutes = Math.round(numberIn($("#focus-minutes")) || 45);
+    $("#focus-minutes").value = minutes;
     await api.save_settings({ focus_pause_notifications: $("#focus-toasts").checked });
     if (mode === "allow") {
       const names = await api.focus_preview("allow");
@@ -901,9 +959,10 @@ function setupFocus() {
     loadFocus(false);
   };
   $("#pk-save").onclick = async () => {
+    if (!$("#pk-old").value && !$("#pk-old-row").classList.contains("hidden")) { $("#pk-msg").textContent = "Type your current passkey first."; return; }
     const r = await api.focus_set_passkey($("#pk-new").value, $("#pk-old").value || null);
     $("#pk-msg").textContent = r.ok ? "Saved." : r.error;
-    if (r.ok) { $("#pk-new").value = $("#pk-old").value = ""; loadFocus(true); }
+    if (r.ok) { $("#pk-new").value = $("#pk-old").value = ""; loadFocus("lists"); }
   };
 }
 
@@ -929,13 +988,18 @@ function wire() {
   $("#btn-mic").onclick = async () => setMic(await api.set_mic(!micOn));
   $("#btn-talk").onclick = async () => { const r = await api.push_to_talk(); if (r !== "ok") toast(r); };
   $("#btn-stop").onclick = () => api.stop();
-  $("#ask").onsubmit = (e) => {
+  $("#ask").onsubmit = async (e) => {
     e.preventDefault();
-    const v = $("#ask-input").value.trim(); if (!v) return;
-    $("#ask-input").value = "";
-    if (TEAM[channel] && channel !== "jarvis") { api.ask_agent(channel, v); return; }  // a direct chat with one agent
-    if (channel !== "jarvis") selectChannel("jarvis");  // from #team: the answer shows in Jarvis's chat
-    api.send_text(v);
+    const box = $("#ask-input"), v = box.value.trim(); if (!v) return;
+    box.value = "";
+    try {
+      if (TEAM[channel] && channel !== "jarvis") { await api.ask_agent(channel, v); return; }  // a direct chat with one agent
+      if (channel !== "jarvis") await selectChannel("jarvis");  // from #team: the answer shows in Jarvis's chat
+      await api.send_text(v);
+    } catch (err) {
+      if (!box.value) box.value = v;       // still there to send again
+      popup("That wasn't sent. " + err.message);
+    }
   };
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") api.stop();
@@ -994,7 +1058,7 @@ function wire() {
       (r) => `Connected as ${r.bot}`);
     if (!r || !r.ok) return;
     $("#discord-token").value = "";
-    renderDiscordChannels(r.channels, S.discord_channels || []);
+    renderDiscordChannels(r.channels, (await api.integrations()).discord.channels);
   };
   $("#discord-disconnect").onclick = async () => refreshIntegrations(await api.discord_disconnect());
   // Notion, Slack, Telegram, Home Assistant: same token flow, one handler
@@ -1042,8 +1106,8 @@ function wire() {
   $("#phone-notes").onclick = async () => { $("#phone-out").textContent = "Checking…"; $("#phone-out").textContent = await api.phone_notifications(); };
   $("#phone-yt").onclick = async () => { $("#phone-out").textContent = await api.phone_open("youtube"); };
   $("#autostart-toggle").onchange = async (e) => { e.target.checked = await api.set_autostart(e.target.checked); };
-  $("#restart-jarvis").onclick = async () => { toast("Restarting Jarvis… this window will close and reopen in a few seconds."); await api.restart_jarvis(); };
-  $("#quit-jarvis").onclick = async () => { if (confirm("Close Jarvis completely? It will stop listening until you open it again.")) { toast("Closing Jarvis…"); await api.quit_jarvis(); } };
+  $("#restart-jarvis").onclick = async () => { const r = await api.restart_jarvis(); toast(r.ok ? "Restarting Jarvis… this window will close and reopen in a few seconds." : r.text); };
+  $("#quit-jarvis").onclick = async () => { if (confirm("Close Jarvis completely? It will stop listening until you open it again.")) { const r = await api.quit_jarvis(); toast(r.ok ? "Closing Jarvis…" : r.text); } };
   const phoneApp = async (button, working, action) => {
     $("#app-out").textContent = working; button.disabled = true;
     try { $("#app-out").textContent = await action(); }

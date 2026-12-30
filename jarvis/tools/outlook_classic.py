@@ -8,6 +8,7 @@ import datetime as dt
 import functools
 
 import pythoncom
+import win32api
 import win32com.client
 
 from ..config import settings
@@ -82,7 +83,7 @@ def unread(limit=10):
 
 @_com
 def search_mail(query, limit=10):
-    q = query.replace("'", "''")
+    q = query.replace("'", "''").replace('"', "")
     dasl = f"@SQL=(\"urn:schemas:httpmail:subject\" LIKE '%{q}%' OR \"urn:schemas:httpmail:fromname\" LIKE '%{q}%' OR \"urn:schemas:httpmail:textdescription\" LIKE '%{q}%')"
     rows = []
     for account, inbox in _inboxes(_ns()):
@@ -126,6 +127,12 @@ def reply_mail(msg_id, body):
     return "Reply sent."
 
 
+def _stamp(t):
+    """A time the way Outlook's filters want it: in the date format this Windows account uses."""
+    t = t.replace(tzinfo=dt.timezone.utc)      # stops pywin32 shifting it; the digits stay the same
+    return f"{win32api.GetDateFormat(0x400, 1, t)} {win32api.GetTimeFormat(0x400, 2, t)}"      # this user's short date, no seconds
+
+
 @_com
 def events(days=7):
     cal = _ns().GetDefaultFolder(CALENDAR).Items
@@ -133,7 +140,7 @@ def events(days=7):
     cal.Sort("[Start]")
     start = dt.datetime.now()
     end = start + dt.timedelta(days=days)
-    f = f"[Start] >= '{start:%m/%d/%Y %H:%M}' AND [Start] <= '{end:%m/%d/%Y %H:%M}'"
+    f = f"[End] > '{_stamp(start)}' AND [Start] <= '{_stamp(end)}'"      # still going on counts too, all-day ones included
     out = []
     for i, e in enumerate(cal.Restrict(f)):
         if i >= 25:

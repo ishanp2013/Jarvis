@@ -7,6 +7,8 @@ import re
 import time
 import winreg
 
+from . import windows
+
 _cache = {"at": 0, "games": []}
 SKIP = re.compile(r"redistributable|steamworks|proton|steam linux runtime|soundtrack|dedicated server|\bsdk\b", re.I)
 
@@ -30,14 +32,14 @@ def _steam():
     root = _steam_root()
     if not root:
         return []
-    libs = {os.path.normpath(root)}
+    folders = [root]
     try:
         vdf = open(os.path.join(root, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="ignore").read()
-        libs |= {os.path.normpath(p.replace("\\\\", "\\")) for p in re.findall(r'"path"\s+"([^"]+)"', vdf)}
+        folders += [p.replace("\\\\", "\\") for p in re.findall(r'"path"\s+"([^"]+)"', vdf)]
     except OSError:
         pass
     out = []
-    for lib in libs:
+    for lib in {os.path.normcase(os.path.normpath(p)): os.path.normpath(p) for p in folders}.values():      # one folder, however it's spelled
         for acf in glob.glob(os.path.join(lib, "steamapps", "appmanifest_*.acf")):
             try:
                 txt = open(acf, encoding="utf-8", errors="ignore").read()
@@ -90,6 +92,8 @@ def find(query):
     for g in games:
         if _norm(g["name"]) == q:
             return g
+    if " ".join(q) in windows.ALIASES or " ".join(q) in windows._NOT_APPS:       # "open edge" is the browser, not Mirror's Edge
+        return None
     hits = [g for g in games if set(q) <= set(_norm(g["name"]))]
     if len(hits) == 1:
         return hits[0]

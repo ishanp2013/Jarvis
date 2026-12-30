@@ -4,6 +4,7 @@ how important it is, its deadline, a task if there's something to do, and a repl
 The AI reads meaning, not keywords: "prepare a 10-slide presentation on renewable energy by Thursday"
 becomes an assignment task of type presentation, due on the right date, with its requirements."""
 import datetime as dt
+import email.utils
 
 from .. import ai
 from ..config import settings
@@ -55,7 +56,8 @@ Rules:
 
 
 def _prompt(items, today):
-    lines = [f"Today is {today.strftime('%A %d %B %Y')}."]
+    coming = ", ".join((today + dt.timedelta(days=n)).strftime("%A %Y-%m-%d") for n in range(1, 15))
+    lines = [f"Today is {today.strftime('%A %d %B %Y')} ({today.isoformat()}). The next two weeks: {coming}."]
     if refused := settings.get("agent_not_tasks"):
         lines.append("The student said these were NOT tasks for them; don't make tasks of that kind: " + "; ".join(refused[-15:]))
     lines += ["", "Items:"]
@@ -66,27 +68,72 @@ def _prompt(items, today):
     return "\n".join(lines)
 
 
-def _clean(raw, n_items):
+def _list(raw):
+    """The results in the AI's answer: a plain list, one object by itself, or a list wrapped in an object."""
+    if isinstance(raw, dict):
+        return [raw] if "i" in raw else next((v for v in raw.values() if isinstance(v, list)), [{**v, "i": k} for k, v in raw.items() if isinstance(v, dict)])
+    return raw if isinstance(raw, list) else []
+
+
+def _one_of(value, allowed, default):
+    value = value.strip().lower() if isinstance(value, str) else None
+    return value if value in allowed else default
+
+
+def _clean(raw, n_items, today=None):
     """Keep only well-formed results; anything malformed is dropped rather than guessed."""
     out = {}
-    for r in raw if isinstance(raw, list) else []:
-        if not isinstance(r, dict) or not isinstance(r.get("i"), int) or not 1 <= r["i"] <= n_items:
-            continue
-        cat = r.get("category") if r.get("category") in CATEGORIES else "info"
+    for r in _list(raw):
         try:
-            imp = max(1, min(5, int(r.get("importance", 3))))
-        except (TypeError, ValueError):
+            i = int(str(r.get("i")).strip(" []"))
+        except (AttributeError, ValueError):
+            continue
+        if not 1 <= i <= n_items:
+            continue
+        try:
+            imp = max(1, min(5, int(float(r.get("importance", 3)))))
+        except (TypeError, ValueError, OverflowError):
             imp = 3
-        deadline = dates.parse(str(r.get("deadline") or "")) if r.get("deadline") else None
-        task = r.get("task") if isinstance(r.get("task"), dict) and r["task"].get("title") else None
+        deadline = dates.parse(str(r.get("deadline") or ""), today)
+        task = r.get("task")
+        if isinstance(task, str) and task.strip().lower() not in ("", "null", "none"):
+            task = {"title": task}
+        task = task if isinstance(task, dict) and str(task.get("title") or "").strip() else None
         if task:
-            task = {"title": str(task["title"])[:150], "type": task.get("type") if task.get("type") in TASK_TYPES else "other",
-                    "requirements": str(task.get("requirements") or "")[:1500],
-                    "due": dates.parse(str(task.get("due") or "")) or deadline}
-        out[r["i"]] = {"ask": r.get("ask") if r.get("ask") in sense.ASKS else "", "category": cat, "importance": imp, "summary": str(r.get("summary") or "")[:300],
-                       "deadline": deadline, "task": task, "needs_reply": bool(r.get("needs_reply")),
-                       "reply": str(r["reply"])[:2000] if r.get("needs_reply") and r.get("reply") else None}
+            needs = task.get("requirements") or ""
+            task = {"title": str(task["title"]).strip()[:150], "type": _one_of(task.get("type"), TASK_TYPES, "other"),
+                    "requirements": ("; ".join(map(str, needs)) if isinstance(needs, list) else str(needs))[:1500],
+                    "due": dates.parse(str(task.get("due") or ""), today) or deadline}
+        wants = r.get("needs_reply")
+        wants = wants.strip().lower() in ("true", "yes") if isinstance(wants, str) else bool(wants)
+        out[i] = {"ask": _one_of(r.get("ask"), sense.ASKS, ""), "category": _one_of(r.get("category"), CATEGORIES, "info"), "importance": imp,
+                  "summary": str(r.get("summary") or "")[:300], "deadline": deadline, "task": task, "needs_reply": wants,
+                  "reply": str(r["reply"])[:2000] if wants and r.get("reply") else None}
     return out
+
+
+def _sent(item, today):
+    """The day a message was sent: "tomorrow" in yesterday's message means today."""
+    when = str(item.get("sent") or item.get("when") or "")
+    if d := dates.as_date(when):
+        return d
+    try:
+        return email.utils.parsedate_to_datetime(when).astimezone().date()
+    except (TypeError, ValueError):
+        return today
+
+
+def _check_due(item, r, today):
+    """The AI is unreliable at dates. A due date that came with the item, or that the message plainly says, wins."""
+    said, sure = dates.clear(f"{item.get('title', '')}\n{item.get('text', '')}", _sent(item, today))
+    given = str(item["due"])[:10] if dates.as_date(item.get("due")) else None
+    task = r["task"]
+    if given or (said and (sure or (task and task["due"]))):
+        if task:
+            task["due"] = given or said
+        if task or r["deadline"]:
+            r["deadline"] = given or said
+    return r
 
 
 def triage(items, today=None):
@@ -97,7 +144,9 @@ def triage(items, today=None):
         text = ai.complete(SYSTEM, prompt if attempt == 0 else prompt + "\n\nReply with the JSON array only, nothing else.",
                            agent="scholar")
         try:
-            return {i - 1: r for i, r in _clean(ai.parse_json(text), len(items)).items()}
+            found = _clean(ai.parse_json(text), len(items), today)
         except ValueError:
             continue
+        if found:
+            return {i - 1: _check_due(items[i - 1], r, today) for i, r in found.items()}
     raise RuntimeError("The AI's answer wasn't usable twice in a row; these items will be retried next time.")

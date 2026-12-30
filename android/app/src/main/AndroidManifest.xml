@@ -17,9 +17,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- turning the phone must not restart these pages: that would end the call or stop the ringing -->
         <activity android:name=".CallActivity" android:exported="false" android:launchMode="singleInstance"
-            android:excludeFromRecents="true" android:showWhenLocked="true" android:turnScreenOn="true" />
-        <activity android:name=".TalkActivity" android:exported="false" />
+            android:excludeFromRecents="true" android:showWhenLocked="true" android:turnScreenOn="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection" />
+        <activity android:name=".TalkActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection" />
         <activity android:name=".ScreenActivity" android:exported="false" android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
         <service android:name=".CallService" android:exported="false">

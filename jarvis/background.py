@@ -110,9 +110,11 @@ class Jobs:
                     else:
                         job["result"], job["sources"] = self.run_research(job)
                         job["state"] = "done"
+                        if job["_stop"].is_set():            # stopped meanwhile: nobody wants to hear it any more
+                            job["state"], job["result"], job["sources"] = "stopped", "Stopped.", []
         except Exception as e:
             log.exception("job %s failed", job["id"])
-            job["state"], job["result"] = "failed", str(e)[:200] or "That failed."
+            job["state"], job["result"] = ("stopped", "Stopped.") if job["_stop"].is_set() else ("failed", str(e)[:200] or "That failed.")
         job["ended"] = time.time()
         try:
             self.announce(job)

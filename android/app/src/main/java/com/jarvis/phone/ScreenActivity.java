@@ -63,7 +63,7 @@ public class ScreenActivity extends Activity {
                 @Override public void onCancelled(DatabaseError e) { }
             };
             clock.addValueEventListener(clockListener);
-        });
+        }, () -> note.setText("Couldn't sign in. Check the internet, go back and try again."));
     }
 
     @Override

@@ -10,9 +10,12 @@ list of school senders (Settings -> Agent). School items always go to the AI; pe
 import datetime as dt
 import logging
 import re
+import time
+import zlib
 
 from ..config import settings
 from ..tools import classroom, discord, google, microsoft, phone, whatsapp
+from . import dates
 
 log = logging.getLogger("agent")
 MESSAGE_APPS = {"whatsapp", "whatsapp business", "classroom", "google classroom", "discord", "telegram", "messages", "gmail"}
@@ -49,11 +52,22 @@ AUTOMATED = re.compile(r"(?:^|[._+-])(?:no-?reply|do-?not-?reply|notifications?|
                        r"support|billing|receipts?|accounts?|security|bounce)(?:[._+-]|@)", re.I)
 
 
+# Login codes and security notices ("28871 is your verification code"): nothing to do, and a code has no place on a task list.
+_CODE = (r"(?:verification|verify|security|log-?in|sign-?in|confirmation|authentication|authori[sz]ation|one[- ]time|two[- ]factor|2fa|recovery|reset|"
+         r"facebook|instagram|google|whatsapp|discord|microsoft|apple|telegram|tiktok|snapchat|amazon|steam|paypal)\s+(?:pass)?(?:code|pin|word)\b|\botp\b")
+_DIGITS = r"(?<![\d/.-])(?:[A-Z]{1,3}-)?\d{3,4}[ -]?\d{1,4}(?![\d/])"
+ACCOUNT = re.compile(rf"(?:{_CODE})[^\n]{{0,60}}?{_DIGITS}|{_DIGITS}[^\n]{{0,40}}?(?:{_CODE})|"
+                     r"\bnew (?:sign-?in|log-?in|device)\b[^\n]{0,40}\b(?:to|on|from|detected|alert)\b|\byour password (?:was|has been) (?:changed|reset)\b|"
+                     r"\b(?:reset|forgot(?:ten)?) your password\b", re.I)
+
+
 def worth_reading(item):
     """A personal item that could hold a to-do for you: not your own message, not an automated email."""
     if item.get("from_me") or in_group(item):      # a group counts only when it's on your school list
         return False
     if item["source"] in ("gmail", "outlook") and AUTOMATED.search(str(item.get("address", "")).lower()):
+        return False
+    if ACCOUNT.search(f"{item.get('title') or ''} \u2014 {(item.get('text') or '')[:400]}".replace("\n", " ")):
         return False
     return bool((item.get("text") or item.get("title") or "").strip())
 
@@ -153,6 +167,37 @@ def whatsapp_due():
     return WAITING["whatsapp"] and _whatsapp_ready() and _whatsapp_quiet()
 
 
+def _sent_on(label, today):
+    """The date behind the chat list's label. The label itself changes ("9:41 PM", "Yesterday", "Monday", "12/28/2026"),
+    so it can't tell whether a message was read before."""
+    label = str(label or "").strip().lower()
+    if m := re.match(r"(\d{1,4})[/.-](\d{1,2})[/.-](\d{2,4})$", label):
+        a, b, y = map(int, m.groups())
+        if a > 31:
+            a, b, y = y, b, a
+        days = [dates.as_date(f"{y + 2000 if y < 100 else y:04d}-{mm:02d}-{dd:02d}") for dd, mm in ((a, b), (b, a))]
+        past = [d for d in days if d and d <= today]       # day first or month first: whichever is the more recent
+        return max(past).isoformat() if past else label
+    if label == "yesterday":
+        return (today - dt.timedelta(days=1)).isoformat()
+    if label in dates.DAYS:
+        return (today - dt.timedelta(days=(today.weekday() - dates.DAYS.index(label)) % 7 or 7)).isoformat()
+    return today.isoformat() if label else ""
+
+
+def _seen(store, it, _day=re.compile(r"(?:\d{4}-\d\d-\d\d)?")):
+    if store.seen(it["source"], it["ext_id"]):
+        return True
+    if it["source"] == "discord":      # as remembered before the text was part of it
+        return store.seen("discord", it["ext_id"].rsplit("|", 1)[0])
+    if it["source"] == "whatsapp":     # likewise, with the label instead of the date
+        chat, day, text = (it["ext_id"].split("|", 2) + ["", ""])[:3]
+        rows = store._query("SELECT ext_id FROM items WHERE source='whatsapp' AND ts>?", (time.time() - 8 * 86400,))
+        old = [i.split("|", 2) for (i,) in rows]
+        return any(len(o) == 3 and (o[0], o[2]) == (chat, text) and not _day.fullmatch(o[1]) for o in old)
+    return False
+
+
 def _whatsapp():
     out = []
     if not _whatsapp_quiet():
@@ -162,10 +207,11 @@ def _whatsapp():
     WAITING["whatsapp"] = False
     if not whatsapp.wake():
         raise RuntimeError("WhatsApp Desktop is closed and wouldn't reopen. Open it once so I can read your groups.")
+    today = dt.date.today()
     for c in whatsapp.recent_chats():
         if c.get("from_me") or c.get("reaction") or not (c.get("text") or "").strip():
             continue
-        out.append({"source": "whatsapp", "ext_id": f"{c['chat']}|{c.get('time', '')}|{c['text'][:80]}",
+        out.append({"source": "whatsapp", "ext_id": f"{c['chat']}|{(sent := _sent_on(c.get('time'), today))}|{c['text'][:80]}", "sent": sent,
                     "sender": c.get("sender") or c["chat"], "group": c["chat"],
                     "is_group": bool(c.get("sender")), "title": f"WhatsApp: {c['chat']}",
                     "text": c["text"], "when": c.get("time", ""), "url": "", "unread": c.get("unread", 0)})
@@ -185,10 +231,17 @@ def _discord():
     out = []
     for name in discord.selected_channels():
         for m in discord.read_channel(name, 20)["messages"]:
-            out.append({"source": "discord", "ext_id": f"{name}|{m['time']}|{m['author']}", "sender": m["author"], "group": name,
+            # the time only has minutes, so the text tells two messages apart
+            out.append({"source": "discord", "ext_id": f"{name}|{m['time']}|{m['author']}|{zlib.crc32(str(m['text']).encode()):x}", "sender": m["author"], "group": name,
                         "title": f"#{name}", "text": m["text"], "when": m["time"], "url": ""})
     return out
 
+
+# sources whose sign-in can run out: then they aren't "connected" any more, but you should hear about it
+EXPIRED = {"classroom": lambda: google.expired("school"), "gmail": lambda: google.expired(), "calendar": lambda: google.expired(),
+           "outlook": lambda: microsoft.expired()}
+
+SIGN_IN = {"classroom": "Google Classroom", "gmail": "Google", "calendar": "Google", "outlook": "Microsoft"}
 
 COLLECTORS = {
     "classroom": (classroom.connected, _classroom),
@@ -208,9 +261,11 @@ def collect(store):
     for name, (ready, fetch) in COLLECTORS.items():
         try:
             if not ready():
+                if name in EXPIRED and EXPIRED[name]():
+                    problems.append(f"{name}: Your {SIGN_IN[name]} sign-in has expired. Sign in again under Connections.")
                 continue
             for it in fetch():
-                if not store.seen(it["source"], it["ext_id"]):
+                if not _seen(store, it):
                     it["school"] = is_school(it, pats)
                     items.append(it)
         except Exception as e:  # one broken source mustn't stop the others

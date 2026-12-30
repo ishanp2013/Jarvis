@@ -34,6 +34,52 @@ class Sense(unittest.TestCase):
         self.assertTrue(sources.worth_reading({**group, "is_group": False}))
 
 
+class OlderChats(unittest.TestCase):
+    """A chat that isn't in the loaded list is looked up with WhatsApp's search."""
+    def go(self, loaded, name, searched=(None, False)):
+        from jarvis.tools import whatsapp as w
+        rows = [({"chat": c}, c) for c in loaded]
+        with mock.patch.object(w, "_open_searched", return_value=searched) as s, mock.patch.object(w, "_showing", return_value=None), \
+                mock.patch.object(w, "_open", return_value="box") as o:
+            got = w._go_to_chat(None, None, None, rows, name)
+        return got, s.called, o.called
+
+    def test_a_loaded_chat_needs_no_search(self):
+        self.assertEqual(self.go(["Sam", "Class 9"], "class 9"), (({"chat": "Class 9"}, True), False, True))
+
+    def test_an_older_chat_is_searched_for(self):
+        old = {"chat": "9B2 SCIENCE ( 2026-2027)"}
+        self.assertEqual(self.go(["Sam"], "9B2 SCIENCE ( 2026-2027)", (old, True)), ((old, True), True, False))
+
+    def test_search_comes_before_guessing_the_spelling(self):
+        old = {"chat": "Marian"}
+        self.assertEqual(self.go(["Marina"], "marian", (old, True))[0], (old, True))
+        self.assertEqual(self.go(["Surya"], "suriya")[0], ({"chat": "Surya"}, True))      # nothing found: the close one
+
+    def test_the_same_emoji_written_differently(self):
+        from jarvis.tools import whatsapp as w
+        self.assertTrue(w._same("Dance \U0001f46f\u200d\u2640\ufe0f", "Dance  \U0001f46f\u200d\u2640"))
+        self.assertTrue(w._same("9B & Friends \U0001f468\u200d\U0001f466 \U0001f469", "9B & Friends\U0001f468\u200d\U0001f466\U0001f469"))
+        for a, b in (("Dance \U0001f46f", "Dance"), ("Sam", "Sam B"), ("", ""), ("\ufe0f", "")):
+            self.assertFalse(w._same(a, b))
+
+    def test_no_such_chat(self):
+        self.assertEqual(self.go(["Sam"], "Zebra club")[0], (None, False))
+
+
+class LoginCodes(unittest.TestCase):
+    def test_codes_and_security_notices_are_not_tasks(self):
+        mail = lambda title, text="": sources.worth_reading({"source": "gmail", "address": "someone@example.com", "title": title, "text": text})
+        for m in (("28871 is your Facebook verification code",), ("Your login code", "Use 123 456 to sign in."), ("G-482913 is your Google verification code",),
+                  ("Confirm it's you", "Hi, your security code is: 9921. Don't share it."), ("Your OTP is 4456",), ("New sign-in to your account from Windows",),
+                  ("Reset your password", "Click below"), ("Your password was changed",)):
+            self.assertFalse(mail(*m), m)
+        for m in (("Can you bring the 12 worksheets on 15/01/2027",), ("The door code is 4821, water the plants tomorrow",), ("Pay 1200 for the trip by Friday",),
+                  ("Write the code for exercise 2024",), ("Flat 402: sign the form",), ("Please call me on 0501234567",),
+                  ("Forgot your PE kit?", "Bring it tomorrow")):
+            self.assertTrue(mail(*m), m)
+
+
 class Sending(unittest.TestCase):
     def test_dont_send_is_never_permission(self):
         for text in ("fill the form but dont send it", "do it but don't submit without my permission", "do not post it yet",

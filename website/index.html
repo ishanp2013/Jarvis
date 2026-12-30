@@ -119,7 +119,7 @@
       <li data-g="school" data-s="Start focus mode for 45 minutes."><h3>Focus mode</h3><p>Blocks the apps and websites you choose.</p></li>
       <li data-g="school" data-s="What did I miss?"><h3>Briefings</h3><p>A short spoken summary when you come back to your laptop.</p></li>
       <li data-g="messages" data-s="Do I have any unread emails?"><h3>Email and calendar</h3><p>Gmail, Google Calendar and Outlook.</p></li>
-      <li data-g="messages" data-s="Has Sam replied on WhatsApp?"><h3>WhatsApp</h3><p>Checks chats and sends messages through WhatsApp on your laptop.</p></li>
+      <li data-g="messages" data-s="Has Sam replied on WhatsApp?"><h3>WhatsApp</h3><p>Checks your chats, finds older ones and sends messages through WhatsApp on your laptop.</p></li>
       <li data-g="messages" data-s="Tell him yes, 8 works."><h3>Discord assistant</h3><p>Your own bot answers friends while you’re busy, and asks you when it isn’t sure.</p></li>
       <li data-g="messages" data-s="Check my GitHub notifications."><h3>More accounts</h3><p>Slack, Telegram, GitHub, Notion and Google Drive.</p></li>
       <li data-g="home" data-s="I’m going out."><h3>Phone calls</h3><p>He calls you, or you call him.</p></li>
@@ -150,7 +150,7 @@
     <div class="head"><h2>Set him up</h2><p>You need Windows 10 or 11, a microphone and about 1.5 GB of free space. It takes four steps.</p>
       <p class="acts"><a class="btn" href="https://github.com/ishanp2013/Jarvis/archive/refs/heads/main.zip">Download Jarvis</a><a class="btn quiet" href="https://github.com/ishanp2013/Jarvis#install-step-by-step">Read the full guide</a></p></div>
     <ol class="do">
-      <li><h3>Install Python 3.11</h3><p>Get it from <a href="https://www.python.org/downloads/">python.org</a> or the Microsoft Store, and tick “Add python.exe to PATH”. This should then print a 3.11 version:</p><div class="code"><code>py -3.11 --version</code><button data-copy>Copy</button></div></li>
+      <li><h3>Install Python 3.11</h3><p>Get 3.11.9, the last 3.11 with an installer, from <a href="https://www.python.org/downloads/release/python-3119/">python.org</a>, and tick “Add python.exe to PATH”. This should then print a 3.11 version:</p><div class="code"><code>py -3.11 --version</code><button data-copy>Copy</button></div></li>
       <li><h3>Get the files</h3><p>Use the download button and unzip the folder somewhere permanent. Or, with Git:</p><div class="code"><code>git clone https://github.com/ishanp2013/Jarvis.git</code><button data-copy>Copy</button></div></li>
       <li><h3>Run the setup</h3><p>Open the Jarvis folder and double-click <b>setup.bat</b>. It installs what he needs and downloads his wake word and speech models, about 160 MB, once.</p></li>
       <li><h3>Say hello</h3><p>Double-click <b>Jarvis.bat</b>, allow the microphone and wait for “Standing by”. Then say “Hey Jarvis, open YouTube”. Simple commands like this already work without any AI.</p></li>
@@ -167,7 +167,7 @@
   <div class="wrap">
     <h2>What he won’t do</h2>
     <div class="cols">
-      <div><h3>Send things on his own</h3><p>A message goes out only when your own words ask for it. If the idea was his, you get a card to approve first.</p></div>
+      <div><h3>Send things on his own</h3><p>Emails and messages from you go out only when your own words ask for it. If the idea was his, you approve a card first. Some things his own bots do by themselves: the Discord one answers friends you’ve saved and tells them when you start focus mode (you can switch both off), and the Telegram and Slack ones say who they are when asked.</p></div>
       <div><h3>Obey strangers</h3><p>Orders hidden inside an email or a web page are treated as text to read, not as something to do.</p></div>
       <div><h3>Delete for good</h3><p>Deleting always asks first, and files go to the Recycle Bin.</p></div>
       <div><h3>Share your private things</h3><p>Private mode is on from the start. It keeps email, calendar, tasks and messages away from online AI.</p></div>

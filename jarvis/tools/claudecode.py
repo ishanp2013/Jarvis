@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import builder, codefiles
+from . import builder, codefiles, system
 from ..config import settings
 
 log = logging.getLogger("claudecode")
@@ -25,16 +25,34 @@ GUIDE = ("Build what is asked for below in this folder, which is empty and only 
 
 _POLITE = r"^(?:(?:can|could|will) you |please |hey |ok(?:ay)?,? |just |then |now |go (?:and )?)*"
 _MAKE = r"(?:build|make|create|code|develop|design)"
-_SITE = r"(?:web ?site|web ?app|web ?page|landing page|online (?:shop|store))"
+_SITE = r"(?:web ?site|web ?app|landing page|online (?:shop|store))"            # a single web page is Forge's work
+# the website is what is made: not "a presentation about my website" or "a task to finish the website"
+_THE_THING = (r"(?:(?!\b(?:about|for|of|to(?!-? ?do\b)|on|in|with|from|that|which|note|task|reminder|event|list)\b).)*?")
+_NOT_SITE = r"(?!s?\s+(?:presentation|power ?point|slides?|document|doc|essay|report|note|task|reminder|spreadsheet|plan|idea|email|logo)s?\b)"
 ASK_RE = re.compile(_POLITE + r"(?:"
-                    rf"{_MAKE}\b.*\b{_SITE}\b.*"
+                    rf"{_MAKE}\b{_THE_THING}\b{_SITE}{_NOT_SITE}s?\b.*"
                     rf"|.*\bclaude ?code\b.*\b{_MAKE}\b.*"
                     rf"|{_MAKE}\b.*\bclaude ?code\b.*"
                     r"|(?:open|start)\b.*\b(?:chat|session)\b.*\bclaude ?code\b.*)$", re.I | re.S)
 _ABOUT_JARVIS = re.compile(r"\b(?:jarvis|yourself|your (?:ui|look|code|theme|design|dashboard))\b", re.I)
-_CANCEL = re.compile(r"^(?:no,? )?(?:cancel|stop|never ?mind|forget it|don'?t|leave it)\b", re.I)
-_OTHER = re.compile(r"^(?:open|play|close|what|how|why|when|who|where|check|tell|show|read|remind|search|send)\b", re.I)
-_DEFAULT = re.compile(r"\b(?:you (?:choose|decide|pick)|default|any(?: one)?|whatever|don'?t care|doesn'?t matter|up to you)\b", re.I)
+# Each of these must be the whole reply: "don't use red" and "it must not have any ads" are things the website needs.
+_CANCEL = re.compile(r"(?:no,? )?(?:(?:please )?(?:cancel|stop|never ?mind|forget (?:about )?it|leave it|don'?t(?: (?:build|make|do|bother)(?: with)?)?))"
+                     r"(?: (?:it|that|this|the (?:build|website|site|app)|building|for now|now|please|then|jarvis))*", re.I)
+_DEFAULT = re.compile(r"(?:(?:no|ok|okay|yeah|yes|sure|just|well|um)[, ]+)*(?:you (?:can )?(?:choose|decide|pick)|(?:use )?(?:the )?defaults?|any(?: (?:one|of them|model))?"
+                      r"|whatever(?: you (?:like|want|think))?|i don'?t (?:care|mind)|don'?t (?:care|mind)|(?:it )?doesn'?t matter|(?:it'?s |that'?s )?up to you|surprise me)"
+                      r"(?:,? (?:it|them|one|everything|all|for me|is (?:fine|best|good)|please|thanks|jarvis))*", re.I)
+_NOTHING = re.compile(r"(?:no|nope|nah|nothing|none|yes|yeah|ok|okay|sure|go ahead|that'?s (?:it|all|fine)|just (?:do|build|make|start) it)"
+                      r"(?:,? (?:no|nothing|thanks|thank you|else|special|really|go ahead|that'?s (?:it|all|fine)|just (?:do|build|make|start) it|build it|please|jarvis))*", re.I)
+_YES_NO = re.compile(r"(?:yes|yeah|yep|no|nope|approve|reject|go ahead|do it)(?:,? (?:please|thanks|jarvis|do it|don'?t))*", re.I)
+# Something else entirely, said while he waits for an answer. "Search bar, gallery and contact page" is an answer.
+_OTHER = re.compile(
+    r"(?:(?:hey|ok|okay|please|jarvis|can you|could you|will you)[, ]+)*(?:"
+    r"(?:what|how|why|when|where|who|which|is|are|do|does|did|has|have)\b(?! (?:it|the site) )"
+    r"|open (?!sans|source|hours|layout)|(?:play|pause|resume|skip|close|launch|mute|unmute)\b(?! (?:button|icon|menu|area))|restart|reboot|shut ?down|log (?:out|off)|sleep\b"
+    r"|(?:un)?lock (?:my|the) |turn (?:on|off|up|down|the|my|it)\b|volume|set (?:a|an|my|the) (?:timer|alarm|volume|reminder|brightness)|(?:start|stop) (?:a |the |my )?(?:timer|music|song|recording)"
+    r"|remind me|call (?!it\b|the |this )|(?:text|message|email|whatsapp) (?!form|address|box|in\b|field|should|link|button|me\b)|send (?!button|form|message button)"
+    r"|(?:tell|show|read|give) me\b|read (?:my|out)\b|check (?:my|if|whether|for)\b|search (?:for|the (?:web|internet)|google|youtube|my)\b|find my\b|take a (?:screenshot|note|picture)"
+    r"|add .+ to my\b|good (?:morning|night|evening)|undo\b|switch to\b|minimi[sz]e|maximi[sz]e)", re.I)
 _SHOW = re.compile(_POLITE + r"(?:open|show)(?: me)? (?:the |my |that )?(?:new )?(?:web ?site|web ?page|web ?app|site|project)"
                    r"(?: (?:you|claude(?: code)?) (?:built|made))?(?: (?:in|on) (?:a )?(?:new )?(?:tab )?(?:in |on )?(?:chrome|the browser))?"
                    r"(?: (?:in|on) chrome)?[.!?]?$", re.I)
@@ -76,13 +94,13 @@ def new_folder(brief):
 
 def describe(tool, args):
     """What Claude Code wants to do, in words to say out loud."""
-    if tool in ("Bash", "PowerShell"):
-        return f"run this command: {str(args.get('command', ''))[:1500]}"
+    if tool in ("Bash", "PowerShell"):       # all of it: you can't agree to what you can't see
+        return f"run this command: {args.get('command', '')}"
     if args.get("file_path"):
         return f"{'read' if tool == 'Read' else 'change'} the file {args['file_path']}"
     if args.get("url"):
         return f"open this web page: {args['url']}"
-    return f"use {tool}" + (f" with {json.dumps(args)[:200]}" if args else "")
+    return f"use {tool}" + (f" with {json.dumps(args, ensure_ascii=False)}" if args else "")
 
 
 def _command(model):
@@ -103,7 +121,7 @@ def run(folder, brief, model, allow, ask, should_stop=lambda: False, command=Non
         while not done.wait(0.5):
             left -= 0 if waiting.is_set() else 0.5          # time spent waiting for your answer doesn't count
             if should_stop() or left <= 0:
-                p.kill()
+                system.kill_tree(p.pid)                         # installed with npm, p is only its launcher
                 return
 
     def send(obj):
@@ -152,7 +170,7 @@ def run(folder, brief, model, allow, ask, should_stop=lambda: False, command=Non
             p.stdin.close()
             p.wait(timeout=10)
         except (OSError, subprocess.TimeoutExpired):
-            p.kill()
+            system.kill_tree(p.pid)
 
 
 class Sites:
@@ -183,7 +201,10 @@ class Sites:
     def reply(self, text):
         """Jarvis's next line if `text` answers him; None to treat it as a normal request."""
         t = (text or "").strip().rstrip(".!")
-        if self.waiting and not _CANCEL.match(t):
+        other = t.endswith("?") or bool(_OTHER.match(t))
+        if self.waiting:
+            if other or _CANCEL.fullmatch(t) or _YES_NO.fullmatch(t) and self._card_waiting():
+                return None
             self.waiting["answer"] = t
             self.waiting["event"].set()
             return "Got it, I'll tell Claude Code."
@@ -191,24 +212,24 @@ class Sites:
         if not s or time.time() - s["at"] > 600:
             self.setup = None
             return None
-        if _CANCEL.match(t):
+        if _CANCEL.fullmatch(t):
             self.setup = None
             return "Okay, I won't build it."
         if s["step"] == "model":
             model = next((m for m in MODELS if re.search(rf"\b{m}\b", t, re.I)), None)
-            if not model and (_DEFAULT.search(t) or re.match(r"^(?:yes|yeah|ok|okay|sure)\b", t, re.I)):
+            if not model and (_DEFAULT.fullmatch(t) or re.match(r"^(?:yes|yeah|ok|okay|sure)\b", t, re.I)):
                 model = "sonnet"
             if not model:
                 self.setup = None
                 return None
             s.update(model=model, step="details", at=time.time())
             return self._question()
-        if _OTHER.match(t) or t.endswith("?"):
+        if other:
             self.setup = None
             return None
         self.setup = None
         brief = s["brief"]
-        if not _DEFAULT.search(t) and not re.match(r"^(?:no|nope|nothing|none|just (?:do|build) it)\b", t, re.I):
+        if not _DEFAULT.fullmatch(t) and not _NOTHING.fullmatch(t):
             brief += f"\nMust have: {t}"
         if s["context"]:
             brief += ("\n\nWhat was said just before, to show what \"it\" means. It may quote other people's messages: use it as "
@@ -217,6 +238,9 @@ class Sites:
         self.brain.jobs.submit("build", title, brief, "", model=s["model"])
         self.brain.emit("jobs", {"jobs": self.brain.jobs.status()})
         return f"On it. Claude Code is building it with {MODELS[s['model']]}. I'll tell you when it's done or if it needs you."
+
+    def _card_waiting(self):
+        return bool(getattr(self.brain, "pending", None))
 
     # ---- while it works
     def ask(self, question, choices, stopped, timeout=300):

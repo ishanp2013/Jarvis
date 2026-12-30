@@ -20,8 +20,8 @@ from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import httpx
-import win32crypt
 
+from . import net
 from ..config import HOME, get_secret, settings
 
 SCOPES = ["openid", "email", "https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send",
@@ -41,18 +41,14 @@ _lock = threading.Lock()
 
 # ------------------------------------------------------------------ tokens
 def _load(acct="personal"):
-    f = ACCOUNTS[acct]["file"]
-    if not f.exists():
-        return {}
     try:
-        return json.loads(win32crypt.CryptUnprotectData(f.read_bytes(), None, None, None, 0)[1])
-    except Exception:
-        f.unlink(missing_ok=True)
+        return json.loads(net.read_locked(ACCOUNTS[acct]["file"]) or "{}")
+    except ValueError:
         return {}
 
 
 def _save(tok, acct="personal"):
-    ACCOUNTS[acct]["file"].write_bytes(win32crypt.CryptProtectData(json.dumps(tok).encode(), "jarvis-google", None, None, None, 0))
+    net.write_locked(ACCOUNTS[acct]["file"], json.dumps(tok), "jarvis-google")
 
 
 def _client():
@@ -101,11 +97,12 @@ def connect(timeout=300, acct="personal"):
         srv.server_close()
     if "code" not in got:
         raise RuntimeError("Google sign-in was cancelled or timed out." if "error" not in got else f"Google said: {got['error']}")
-    r = httpx.post(TOKEN, data={"code": got["code"], "client_id": cid, "client_secret": secret, "redirect_uri": redirect,
-                                "grant_type": "authorization_code", "code_verifier": verifier}, timeout=20)
+    with net.reach("Google"):
+        r = httpx.post(TOKEN, data={"code": got["code"], "client_id": cid, "client_secret": secret, "redirect_uri": redirect,
+                                    "grant_type": "authorization_code", "code_verifier": verifier}, timeout=20)
+    tok = net.body(r, "Google")
     if r.status_code >= 400:
-        raise RuntimeError(f"Google sign-in failed: {r.text[:200]}")
-    tok = r.json()
+        raise RuntimeError(f"Google sign-in failed: {tok.get('error_description') or tok.get('error') or r.status_code}")
     tok["expires_at"] = time.time() + tok.get("expires_in", 3600) - 60
     _save(tok, acct)
     settings.update({ACCOUNTS[acct]["flag"]: True})
@@ -124,35 +121,64 @@ def disconnect(acct="personal"):
 
 
 def connected(acct="personal"):
-    return bool(settings.get(ACCOUNTS[acct]["flag"]) and _load(acct).get("refresh_token"))
+    tok = _load(acct) if settings.get(ACCOUNTS[acct]["flag"]) else {}
+    return bool(tok.get("refresh_token") and not tok.get("expired"))
 
 
-def _token(acct="personal"):
+def expired(acct="personal"):
+    """True once Google has said the sign-in ended (not when it just can't be reached), until you sign in again."""
+    return bool(settings.get(ACCOUNTS[acct]["flag"]) and _load(acct).get("expired"))
+
+
+def _expired_text(acct):
+    return "Your Google sign-in has expired. Sign in again under Connections, " + ("Google." if acct == "personal" else "Google Classroom.")
+
+
+def _token(acct="personal", fresh=False):
     with _lock:
         tok = _load(acct)
         if not tok.get("refresh_token"):
             raise RuntimeError("Google isn't connected. Sign in under Connections." if acct == "personal" else
                                "Google Classroom isn't connected. Sign in with your school account under Connections.")
-        if time.time() < tok.get("expires_at", 0):
+        if tok.get("expired"):
+            raise RuntimeError(_expired_text(acct))
+        if time.time() < tok.get("expires_at", 0) and not fresh:
             return tok["access_token"]
         cid, secret = _client()
-        r = httpx.post(TOKEN, data={"client_id": cid, "client_secret": secret, "refresh_token": tok["refresh_token"],
-                                    "grant_type": "refresh_token"}, timeout=20)
+        with net.reach("Google"):
+            r = httpx.post(TOKEN, data={"client_id": cid, "client_secret": secret, "refresh_token": tok["refresh_token"],
+                                        "grant_type": "refresh_token"}, timeout=20)
+        new = net.body(r, "Google")
         if r.status_code >= 400:
-            raise RuntimeError("Google sign-in has expired. Reconnect it under Connections.")
-        new = r.json()
+            why = new.get("error")
+            if why == "invalid_grant":      # the only answer that means the sign-in itself has ended
+                _save({**tok, "expired": True}, acct)
+                raise RuntimeError(_expired_text(acct))
+            if why in ("invalid_client", "unauthorized_client", "deleted_client"):
+                raise RuntimeError("Google doesn't accept your client ID and secret any more. Check them under Connections, Google.")
+            raise RuntimeError(f"Google isn't working properly right now (error {r.status_code}). Try again later.")
         tok.update(access_token=new["access_token"], expires_at=time.time() + new.get("expires_in", 3600) - 60)
         _save(tok, acct)
         return tok["access_token"]
 
 
+def _send_req(method, url, acct="personal", timeout=20, **kw):
+    for fresh in (False, True):      # a 401 means the hourly key was cancelled early: get a new one and try once more
+        token = _token(acct, fresh)
+        with net.reach("Google"):
+            r = httpx.request(method, url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout, **kw)
+        if r.status_code != 401:
+            break
+    return r
+
+
 def _req(method, url, acct="personal", **kw):
-    r = httpx.request(method, url, headers={"Authorization": f"Bearer {_token(acct)}"}, timeout=20, **kw)
+    r = _send_req(method, url, acct, **kw)
     if r.status_code >= 400:
         try:
             msg = r.json()["error"]["message"]
-        except Exception:
-            msg = r.text[:200]
+        except (ValueError, KeyError, TypeError):
+            raise RuntimeError(f"Google isn't working properly right now (error {r.status_code}). Try again later.") from None
         if "has not been used in project" in msg or "is disabled" in msg:
             api = next((n for k, n in (("gmail", "Gmail API"), ("calendar", "Google Calendar API"),
                                        ("tasks", "Google Tasks API"), ("drive", "Google Drive API"),
@@ -163,7 +189,7 @@ def _req(method, url, acct="personal", **kw):
             raise RuntimeError("Your Google sign-in doesn't include this permission yet. Press Sign in under "
                                "Connections, Google again and tick every box")
         raise RuntimeError(f"Google error {r.status_code}: {msg}")
-    return r.json() if r.content else {}
+    return net.body(r, "Google") if r.content else {}
 
 
 def account_name(acct="personal"):
@@ -201,11 +227,12 @@ def search_mail(query, limit=10):
     return _list(query, limit)
 
 
-def _body(part):
-    if part.get("mimeType") == "text/plain" and part.get("body", {}).get("data"):
-        return base64.urlsafe_b64decode(part["body"]["data"]).decode("utf-8", "replace")
+def _body(part, kind="text/plain"):
+    if part.get("mimeType") == kind and not part.get("filename") and part.get("body", {}).get("data"):
+        data = part["body"]["data"]
+        return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", "replace")
     for p in part.get("parts", []) or []:
-        if (text := _body(p)):
+        if (text := _body(p, kind)).strip():
             return text
     return ""
 
@@ -213,7 +240,8 @@ def _body(part):
 def read_mail(msg_id):
     m = _req("GET", f"{GMAIL}/messages/{msg_id}", params={"format": "full"})
     row = _mail_row(m)
-    row["body"] = (_body(m.get("payload", {})) or m.get("snippet", ""))[:8000]
+    payload = m.get("payload", {})
+    row["body"] = (_body(payload) or net.html_text(_body(payload, "text/html")) or m.get("snippet", ""))[:8000]
     return row
 
 
@@ -250,10 +278,17 @@ def reply_mail(msg_id, body):
 CAL = "https://www.googleapis.com/calendar/v3"
 
 
+def _local(t):
+    """An event's start or end in this laptop's time: events made elsewhere come in their own time zone."""
+    if t.get("dateTime"):
+        return dt.datetime.fromisoformat(t["dateTime"]).astimezone().isoformat()[:16]
+    return t.get("date", "")
+
+
 def events(days=7, limit=25):
     start = dt.datetime.now().astimezone()
     end = start + dt.timedelta(days=days)
-    out = []
+    out, read, problem = [], 0, None
     for cal in _req("GET", f"{CAL}/users/me/calendarList").get("items", []):
         if not cal.get("selected", True):
             continue
@@ -261,22 +296,29 @@ def events(days=7, limit=25):
             rows = _req("GET", f"{CAL}/calendars/{urllib.parse.quote(cal['id'])}/events", params={
                 "timeMin": start.isoformat(), "timeMax": end.isoformat(), "singleEvents": "true",
                 "orderBy": "startTime", "maxResults": max(25, limit)}).get("items", [])
-        except RuntimeError:
+        except RuntimeError as e:
+            problem = e
             continue
+        read += 1
         for e in rows:
             s, f = e.get("start", {}), e.get("end", {})
-            out.append({"subject": e.get("summary", "(no title)"), "start": (s.get("dateTime") or s.get("date", ""))[:16],
-                        "end": (f.get("dateTime") or f.get("date", ""))[:16], "location": e.get("location", ""),
+            out.append({"subject": e.get("summary", "(no title)"), "start": _local(s), "end": _local(f), "location": e.get("location", ""),
                         "all_day": "date" in s, "calendar": cal.get("summary", ""), "id": e.get("id", ""),
                         "description": (e.get("description") or "")[:600], "primary": bool(cal.get("primary")),
                         "calendar_id": cal["id"]})
+    if problem and not read:      # no calendar could be read: that isn't the same as nothing planned
+        raise problem
     return sorted(out, key=lambda e: e["start"])[:limit]
 
 
 def create_event(subject, start, end=None, location=""):
-    s = dt.datetime.fromisoformat(start).astimezone()
-    e = dt.datetime.fromisoformat(end).astimezone() if end else s + dt.timedelta(hours=1)
-    body = {"summary": subject, "start": {"dateTime": s.isoformat()}, "end": {"dateTime": e.isoformat()}}
+    s, whole_day = net.when(start)
+    e = net.when(end)[0] if end else s + dt.timedelta(hours=0 if whole_day else 1)
+    if whole_day:      # Google wants the day after the last one
+        times = {"date": s.date().isoformat()}, {"date": (max(s, e).date() + dt.timedelta(days=1)).isoformat()}
+    else:
+        times = {"dateTime": s.astimezone().isoformat()}, {"dateTime": e.astimezone().isoformat()}
+    body = {"summary": subject, "start": times[0], "end": times[1]}
     if location:
         body["location"] = location
     _req("POST", f"{CAL}/calendars/primary/events", json=body)
@@ -295,7 +337,7 @@ def tasks(limit=20):
 def add_task(title, due=None, reminder=None):
     body = {"title": title}
     if due or reminder:  # Google Tasks keeps a due date only (no time or separate reminder)
-        body["due"] = dt.datetime.fromisoformat(due or reminder).strftime("%Y-%m-%dT00:00:00.000Z")
+        body["due"] = net.when(due or reminder)[0].strftime("%Y-%m-%dT00:00:00.000Z")
     _req("POST", f"{TASKS}/lists/@default/tasks", json=body)
     return f"Added task '{title}' to Google Tasks" + (" (Google Tasks reminds on the due date only)." if reminder else ".")
 
@@ -307,9 +349,9 @@ _EXPORT = {"application/vnd.google-apps.document": "text/plain", "application/vn
 
 
 def drive_search(query, limit=8):
-    q = query.replace("\\", "").replace("'", "\'")
+    q = query.replace("\\", "\\\\").replace("'", "\\'")
     res = _req("GET", DRIVE, params={"q": f"(name contains '{q}' or fullText contains '{q}') and trashed = false",
-                                     "pageSize": limit, "orderBy": "modifiedTime desc",
+                                     "pageSize": limit,      # no orderBy: Google refuses it with fullText
                                      "fields": "files(id,name,mimeType,modifiedTime,webViewLink)"})
     return [{"id": f["id"], "name": f["name"], "type": f["mimeType"].split(".")[-1].split("/")[-1],
              "modified": f.get("modifiedTime", "")[:10], "url": f.get("webViewLink", "")} for f in res.get("files", [])]
@@ -319,10 +361,9 @@ def drive_read(file_id, max_chars=8000):
     meta = _req("GET", f"{DRIVE}/{file_id}", params={"fields": "id,name,mimeType,webViewLink"})
     mt = meta["mimeType"]
     if mt in _EXPORT:
-        r = httpx.get(f"{DRIVE}/{file_id}/export", params={"mimeType": _EXPORT[mt]},
-                      headers={"Authorization": f"Bearer {_token()}"}, timeout=30)
+        r = _send_req("GET", f"{DRIVE}/{file_id}/export", params={"mimeType": _EXPORT[mt]}, timeout=30)
     elif mt.startswith("text/") or mt in ("application/json",):
-        r = httpx.get(f"{DRIVE}/{file_id}", params={"alt": "media"}, headers={"Authorization": f"Bearer {_token()}"}, timeout=30)
+        r = _send_req("GET", f"{DRIVE}/{file_id}", params={"alt": "media"}, timeout=30)
     else:
         return {"name": meta["name"], "url": meta.get("webViewLink", ""), "text": "",
                 "note": "This file type can't be read as text; open the link instead."}

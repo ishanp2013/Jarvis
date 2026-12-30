@@ -113,7 +113,8 @@ KEYS = {"enter": 0x0D, "return": 0x0D, "tab": 0x09, "esc": 0x1B, "escape": 0x1B,
 KEYS.update({f"f{i}": 0x6F + i for i in range(1, 13)})
 MODS = {"ctrl", "control", "alt", "shift"}
 # Key presses that close, delete or leave things: asked about first.
-RISKY_KEYS = [{"alt", "f4"}, {"delete"}, {"del"}, {"ctrl", "shift", "delete"}, {"ctrl", "w"}, {"ctrl", "shift", "w"}, {"ctrl", "q"}]
+RISKY_KEYS = [{"alt", "f4"}, {"ctrl", "f4"}, {"delete"}, {"ctrl", "w"}, {"ctrl", "q"}]
+SAME_KEY = {"control": "ctrl", "del": "delete", "return": "enter", "escape": "esc"}
 # Interactive control types worth listing, and the words for them.
 KINDS = {50000: "button", 50002: "checkbox", 50003: "dropdown", 50004: "textbox", 50005: "link", 50007: "list item", 50011: "menu item",
          50013: "radio", 50015: "slider", 50016: "spinner", 50019: "tab", 50024: "tree item", 50029: "item", 50030: "document", 50031: "split button"}
@@ -122,6 +123,9 @@ TEXT_TYPE = 50020
 
 INSTALLING = re.compile(r"\b(install|run anyway|keep anyway|open anyway|more info)\b", re.I)
 SENDING = re.compile(r"^(send|post|publish|submit|share|forward|reply)\b", re.I)
+MONEY = re.compile(r"\b(money|pay|payments?|orders?|cash|gifts?|funds|donations?|crypto|transfers?|bids?)\b", re.I)      # being asked to send a message isn't being asked for this
+CHAT_APPS = {"telegram", "whatsapp", "whatsapp.root", "discord", "slack", "ms-teams", "teams", "signal", "messenger", "instagram"}
+SHELL = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}      # the desktop and the taskbar: Explorer's too, but never a folder
 
 
 class Stop(Exception):
@@ -152,8 +156,23 @@ def locked():
     return not ok
 
 
+_esc_seen = 0.0
+
+
 def esc_down():
-    return bool(ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8000)
+    """Whether Esc is held, or was tapped since the last time this was asked (a quick tap while the AI thinks counts too)."""
+    global _esc_seen
+    state, now = ctypes.windll.user32.GetAsyncKeyState(0x1B), time.time()
+    hit = bool(state & 0x8000 or state & 1 and now - _esc_seen < 180)       # an older tap was meant for something else
+    _esc_seen = 0.0 if hit else now
+    return hit
+
+
+def forget_esc():
+    """Taps of Esc up to now don't count (before a task starts, and after Jarvis pressed it himself)."""
+    global _esc_seen
+    ctypes.windll.user32.GetAsyncKeyState(0x1B)
+    _esc_seen = time.time()
 
 
 def parse_keys(spec):
@@ -172,9 +191,13 @@ def parse_keys(spec):
     return out
 
 
-def key_is_risky(spec):
-    names = {p.strip().lower() for p in str(spec).split("+")}
-    return any(r <= names for r in RISKY_KEYS)
+def key_names(spec):
+    return {SAME_KEY.get(p.strip().lower(), p.strip().lower()) for p in str(spec or "").split("+")}
+
+
+def key_is_risky(spec, app=""):
+    names = key_names(spec)
+    return any(r <= names for r in RISKY_KEYS) or app == "explorer" and names == {"ctrl", "d"}       # deletes, in a folder
 
 
 # ------------------------------------------------------------------ the real Windows backend
@@ -189,6 +212,8 @@ class WinBackend:
         self._base, self._shown = None, ""                       # how the window looked, and its words, at the last look
         eyes.real_pixels()
 
+    soft = False                                                 # a new line in the text is shift+enter (Enter would send it)
+
     # -- which window
     def _current(self):
         """The target window, or another window of the same program that has come up in front (its dialogs)."""
@@ -196,7 +221,7 @@ class WinBackend:
         import win32process
         fg = win32gui.GetForegroundWindow()
         try:
-            if fg and win32process.GetWindowThreadProcessId(fg)[1] == self._pid:
+            if fg and win32process.GetWindowThreadProcessId(fg)[1] == self._pid and win32gui.GetClassName(fg) not in SHELL:
                 self.hwnd = fg
         except Exception:
             pass
@@ -218,6 +243,8 @@ class WinBackend:
             return False
         if root in (self.hwnd, self._main):
             return True
+        if win32gui.GetClassName(root) in SHELL:
+            return False
         pid = win32process.GetWindowThreadProcessId(root)[1]
         if win32gui.GetClassName(self._main) != "ApplicationFrameWindow":
             return pid == self._pid
@@ -353,11 +380,7 @@ class WinBackend:
         from .tools import screen
         self.focus()
         rgb = eyes.grab(self._rect())
-        step = max(1, -(-max(rgb.shape[:2]) // 900))
-        if step > 1:
-            h, w = rgb.shape[0] // step * step, rgb.shape[1] // step * step
-            rgb = rgb[:h, :w].reshape(h // step, step, w // step, step, 3).mean(axis=(1, 3)).astype(np.uint8)
-        return screen.png(np.ascontiguousarray(rgb))
+        return screen.png(screen.shrink(np.ascontiguousarray(rgb), 900 / max(rgb.shape[:2])))
 
     def _thumb(self):
         return eyes.grab(self._rect())[::6, ::6, 1].astype(int)
@@ -469,6 +492,13 @@ class WinBackend:
         win32api.SetCursorPos(was)                               # give the pointer back
         return ""
 
+    def under(self, fx, fy):
+        """The numbers of the items at this spot (or right beside it), as click_at counts."""
+        fx, fy = (fx / 1000, fy / 1000) if max(fx, fy) > 1 else (fx, fy)
+        l, t, r, b = self._rect()
+        x, y = l + (r - l) * fx, t + (b - t) * fy
+        return [n for n, (a, c, d, e) in self._rects.items() if a - 12 <= x <= d + 12 and c - 12 <= y <= e + 12]
+
     def click_at(self, fx, fy):
         fx, fy = (fx / 1000, fy / 1000) if max(fx, fy) > 1 else (fx, fy)
         l, t, r, b = self._rect()
@@ -486,7 +516,7 @@ class WinBackend:
         self._refuse_password()
         for i, line in enumerate(str(text).split("\n")):
             if i:
-                self._vk([0x0D])
+                self._vk([0x10, 0x0D] if self.soft else [0x0D])
             fm.type_text(line)
         return "Typed."
 
@@ -513,6 +543,8 @@ class WinBackend:
             return f"I can't press '{spec}'."
         self.focus()
         self._vk(codes)
+        if 0x1B in codes:
+            forget_esc()                                         # that was Jarvis, not you stopping him
         return f"Pressed {spec}."
 
     def scroll(self, direction, n=None):
@@ -536,7 +568,7 @@ class WinBackend:
             hits = win.find_windows(name)
             if hits:
                 import win32process
-                self.hwnd = hits[0][0]
+                self.hwnd = self._main = hits[0][0]
                 self._pid = win32process.GetWindowThreadProcessId(self.hwnd)[1]
                 self.focus()
                 return f"Opened {hits[0][1]}."
@@ -590,6 +622,22 @@ def _is_box(i):
     return i["kind"] in ("textbox", "document") or bool(_HINT.match(i["name"])) or _plain(i["name"]) == "search"
 
 
+_PEOPLE = re.compile(r"\b(?:messages?|reply|comment)\b", re.I)
+_ROBOT = re.compile(r"\b(?:chatgpt|gpt|claude|gemini|copilot|grok|deepseek|perplexity)\b", re.I)        # a chat with an AI sends nobody anything
+
+
+def _sends(item, items, chat=False, typed=False):
+    """Whether Enter would send something to somebody, with the cursor in (or after clicking) this item. chat: the app is for chatting."""
+    name = item["name"] if item else ""
+    if re.search(r"\bsearch|address|\bfind\b", name, re.I) or _ROBOT.search(name):
+        return False
+    if _HINT.match(name):
+        return bool(_PEOPLE.search(name))
+    if item and item["kind"] in ("textbox", "document"):
+        return chat
+    return chat and typed or any(len(i["name"]) < 40 and _HINT.match(i["name"]) and _PEOPLE.search(i["name"]) and not _ROBOT.search(i["name"]) for i in items)
+
+
 def _empty_box(items):
     """The one empty message box on the screen, known by its hint ("Write a message..."), or None."""
     found = [i for i in items if _HINT.match(i["name"]) and not i["value"] and len(i["name"]) < 40 and not i["protected"]]
@@ -611,20 +659,53 @@ def parts(task):
     return [re.sub("\x00(\\d+)\x00", lambda m: quoted[int(m.group(1))], b).strip(" ,.;") for b in bits]
 
 
-def _needs_confirm(act, items, task, may_send=False):
+def _risky_name(item, may_send=False):
+    """Whether pressing this could send, buy, delete, install, sign out..."""
+    name = item["name"]
+    risk = uia.RISKY.search(name)
+    if risk and re.match(r"yes\b", risk.group(), re.I) and item["kind"] not in ("button", "menu item", "split button", "link"):
+        risk = None                                              # an answer to pick, not a button
+    if item["kind"] == "text" and len(name.split()) > 4:         # a sentence that mentions sending isn't a button, one that starts with it may be
+        risk = risk and risk.start() == 0
+    if not (risk or INSTALLING.search(name) and (item["kind"] != "text" or len(name.split()) <= 4)):
+        return False
+    return not (may_send and SENDING.search(name) and not MONEY.search(name))
+
+
+def _under(act, items, backend=None):
+    """The items at the spot a click_at means."""
+    try:
+        x, y = float(act.get("x", 0.5)), float(act.get("y", 0.5))
+    except (TypeError, ValueError):
+        return []
+    if hasattr(backend, "under"):
+        ids = set(backend.under(x, y))
+        return [i for i in items if i["id"] in ids]
+    x, y = (x / 10, y / 10) if max(x, y) > 1 else (x * 100, y * 100)
+    at = lambda i: [int(v) for v in i["at"].split(",")]
+    return [i for i in items if i.get("at") and abs(at(i)[0] - x) <= 5 and abs(at(i)[1] - y) <= 3]
+
+
+def _needs_confirm(act, items, task, may_send=False, enter_sends=False, app="", why="", backend=None):
     """A sentence asking the user, when this step could send, buy, delete, install, sign out, leave the app or close something. Else ''."""
     a = act.get("action")
     if a in ("click", "double_click"):
         el = _item(items, act.get("id"))
-        name = el["name"] if el else ""
-        if el and (el["kind"] != "text" or len(name.split()) <= 4) and (uia.RISKY.search(name) or INSTALLING.search(name)):
-            if not (may_send and SENDING.search(name)):
-                return f"press '{name}'"
-    if a == "key" and key_is_risky(act.get("keys", "")):
+        if el and _risky_name(el, may_send):
+            return f"press '{el['name']}'"
+    if a == "click_at":
+        if el := next((i for i in _under(act, items, backend) if _risky_name(i, may_send)), None):
+            return f"press '{el['name']}'"
+        if _risky_name({"kind": "button", "name": str(why)}, may_send):
+            return f"click a spot in the picture ({why})"
+    if a == "key" and key_is_risky(act.get("keys", ""), app):
         return f"press {act['keys']}"
+    if enter_sends and not may_send:
+        text = str(act.get("text") or "").strip()
+        return f"send '{text[:80]}'" if text else "press Enter, which sends what's in the box"
     if a == "open_app":
         name = str(act.get("name", "")).strip().lower()
-        if name and name not in (task or "").lower():
+        if name and not re.search(rf"(?<!\w){re.escape(name)}(?!\w)", (task or "").lower()):
             return f"open {name}"
     return ""
 
@@ -660,8 +741,10 @@ def run(task, backend, complete, confirm=None, progress=None, vision=None, shoul
     may_send: the user's own words asked to send or forward something, so a Send button needs no extra yes."""
     history, last_sig, repeats, bad, look, before = [] if trace is None else trace, None, 0, 0, False, None
     began = time.time()
+    forget_esc()
     about = about if is_form(task) else ""
     held = forbids_sending(task)
+    never = held and not ASK_FIRST.search(task)                 # "don't send it": not even with a question
     may_send = may_send and not held
     box, missing = "", set() if missing is None else missing
     known = f"{task}\n{about}"
@@ -675,7 +758,9 @@ def run(task, backend, complete, confirm=None, progress=None, vision=None, shoul
         if settle:
             (backend.settle if hasattr(backend, "settle") else time.sleep)(settle)
 
-    tip = TIPS.get(backend.app(), "") if hasattr(backend, "app") else ""
+    app = backend.app() if hasattr(backend, "app") else ""
+    tip = TIPS.get(app, "")
+    into, typed = None, False                                    # the item the cursor should be in, and whether something was typed since
     todo, refused, unsure, story = parts(task), 0, [], ""
 
     def unfinished(items):
@@ -797,7 +882,16 @@ def run(task, backend, complete, confirm=None, progress=None, vision=None, shoul
                 if in_a_form and (a == "click_at" or (a == "key" and re.search(r"enter|return|space", str(act.get("keys", "")), re.I))):
                     history.append(f"{a} -> Refused in a form, because it could hand it in. Click things by their name, and use Tab to move.")
                     continue
-                if confirm and (what := _needs_confirm(act, items, task, may_send)):
+                keys = key_names(act.get("keys")) if a == "key" else set()
+                cursor = target if a == "type" else into
+                enter_sends = (a in ("type", "type_here") and bool(act.get("enter")) or keys == {"enter"}) and _sends(
+                    cursor, items, app in CHAT_APPS, typed or a in ("type", "type_here")) or keys == {"ctrl", "enter"}
+                if enter_sends and (never or in_a_form):
+                    if a == "key":
+                        history.append(f"key {act.get('keys')} -> Refused: the user said not to send it. Leave it typed there; that part is finished.")
+                        continue
+                    act, enter_sends = {**act, "enter": False}, False
+                if confirm and (what := _needs_confirm(act, items, task, may_send, enter_sends, app, why, backend)):
                     if not confirm(f"Jarvis wants to {what} while working on: {task[:100]}"):
                         return False, "You said no, so I stopped."
                 if a in ("click", "click_at") and target:
@@ -813,6 +907,22 @@ def run(task, backend, complete, confirm=None, progress=None, vision=None, shoul
                     missing.discard(box[:40])
                 if a == "type" and target and target["protected"]:
                     return False, "That's a password box, so I stopped. Type it yourself."
+                if a in ("type", "type_here") and "\n" in str(act.get("text", "")).strip("\n"):
+                    if in_a_form or is_form(task):               # Enter hands a form in
+                        act = {**act, "text": re.sub(r"\s*\n\s*", ", ", str(act["text"]).strip())}
+                    backend.soft = _sends(cursor, items, app in CHAT_APPS, True)
+                elif a in ("type", "type_here"):
+                    act = {**act, "text": str(act.get("text", "")).strip("\r\n")}
+                if a in ("type", "type_here"):
+                    into, typed = cursor, not act.get("enter")
+                    if act.get("enter") and not enter_sends:
+                        into = None                              # it opened or found something: the cursor is somewhere else now
+                elif a in ("click", "double_click", "click_at"):
+                    into, typed = target, False
+                elif keys in ({"ctrl", "f"}, {"ctrl", "k"}, {"ctrl", "l"}, {"ctrl", "e"}):
+                    into, typed = {"kind": "textbox", "name": "Search", "value": ""}, False
+                elif keys in ({"enter"}, {"esc"}, {"tab"}) and not enter_sends:
+                    into, typed = None, False
                 check()
                 backend.big = False
                 seen = backend.mark() if hasattr(backend, "mark") else None
@@ -883,7 +993,8 @@ def _do(a, act, b, check=lambda: None):
             n = act.get("id")
             return b.scroll(act.get("direction") or "down", int(n)) if n is not None else b.scroll(act.get("direction") or "down")
         if a == "open_app":
-            return b.open_app(str(act.get("name", "")))
+            name = str(act.get("name") or "").strip()
+            return b.open_app(name) if name else "That didn't work: no app was named."
         if a in ("wait", "wait_for"):
             seconds = max(0.2, min(120.0 if a == "wait_for" else 30.0, float(act.get("seconds") or (15 if a == "wait_for" else 3))))
             if a == "wait_for" and act.get("text") and hasattr(b, "wait_for"):
@@ -956,6 +1067,10 @@ def is_answer(text):
     return bool(t) and len(t) <= 200 and not t.endswith("?") and not _ANSWER_NOT.match(t)
 
 
+ASK_FIRST = re.compile(r"\b(?:ask|check with|show|tell) me\b[^.!?]{0,30}\bbefore\b|\bbefore (?:you )?(?:send|submit|post)(?:ing)?\b|"
+                       r"\bwithout (?:asking|checking)\b", re.I)
+
+
 def forbids_sending(text):
     return bool(NO_SEND.search(str(text or "").replace("\u2019", "'")))
 
@@ -991,10 +1106,17 @@ def wants_screen(text, is_app):
 def target_window(app=None):
     """The window to work in: the named app's window, else the one in front. Returns (hwnd, label) or (None, message)."""
     import win32gui
+
+    def folder(hwnd):                        # a folder's window, not the desktop or the taskbar, which are Explorer's too
+        try:
+            return win32gui.GetClassName(hwnd) == "CabinetWClass"
+        except Exception:
+            return False
+
     if locked():
         return None, "Your laptop is locked, so I can't see or click anything. Unlock it and ask me again."
     if app and app.strip():
-        hits = [w for w in win.find_windows(app) if w[2] not in win.PROTECTED
+        hits = [w for w in win.find_windows(app) if (w[2] not in win.PROTECTED or w[2] == "explorer" and folder(w[0]))
                 and not (w[2] == "chrome" and w[1] == "Google Chrome")]      # that one is the "Who's using Chrome?" screen
         if hits:
             return hits[0][0], hits[0][1]
@@ -1009,6 +1131,6 @@ def target_window(app=None):
         exe = Path(psutil.Process(win32process.GetWindowThreadProcessId(hwnd)[1]).name()).stem.lower()
     except psutil.Error:
         exe = ""
-    if exe in win.PROTECTED or exe in ("jarvis", "claude", "keepass", "keepassxc", "1password", "bitwarden", "lastpass"):
+    if exe in win.PROTECTED and not (exe == "explorer" and folder(hwnd)) or exe in ("jarvis", "claude", "keepass", "keepassxc", "1password", "bitwarden", "lastpass"):
         return None, "I won't work in that window. Open the app you want first, or tell me which app."
     return hwnd, win32gui.GetWindowText(hwnd)

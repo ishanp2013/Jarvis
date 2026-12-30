@@ -18,12 +18,19 @@ def projects_dir():
 
 def _clean(name, fallback):
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", str(name or "")).strip(" .")
-    return name[:60] or fallback
+    if len(name) > 60:      # shortened, but a file keeps its type
+        ext = Path(name).suffix if Path(name).suffix.lower() in ALLOWED else ""
+        name = name[:60 - len(ext)].rstrip(" .") + ext
+    if re.match(r"(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)", name, re.I):
+        name = "_" + name      # names Windows keeps for itself
+    return name or fallback
 
 
 def write(project, filename, content):
     """Save content as filename inside Documents\\Jarvis Projects\\<project>. Returns {saved, folder, ...} or {error}."""
     fname = _clean(str(filename or "").replace("\\", "/").split("/")[-1], "index.html")   # a plain file name: never a path
+    if "." + fname.lower() in ALLOWED and str(filename).strip().endswith("." + fname):      # just ".html"
+        fname = f"index.{fname}"
     ext = Path(fname).suffix.lower()
     if ext not in ALLOWED:
         return {"error": f"I only save plain text and web files ({', '.join(sorted(ALLOWED))}), not {ext or 'files without an extension'}."}

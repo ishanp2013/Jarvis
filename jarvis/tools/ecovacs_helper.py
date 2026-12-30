@@ -16,6 +16,13 @@ READ_WAIT = 12     # seconds to wait for the robot to report its state
 ACTIONS = {"list", "status", "start", "pause", "resume", "stop", "dock", "find", "fan", "rooms", "clean_rooms"}
 
 
+OK_CODES = (0, 100)     # the robot's "no error" codes
+
+
+class NotDone(Exception):
+    pass
+
+
 def _name(info):
     return info.get("nick") or info.get("name") or info.get("deviceName") or "vacuum"
 
@@ -37,8 +44,9 @@ async def _run(req):
         if not req.get(key):
             return {"ok": False, "error": f"missing {key}"}
 
+    country = {"UK": "GB"}.get(req["country"].upper(), req["country"].upper())      # in small letters some countries got the wrong server
     async with aiohttp.ClientSession() as session:
-        auth = Authenticator(create_rest_config(session, device_id=req["device_id"], alpha_2_country=req["country"].lower()),
+        auth = Authenticator(create_rest_config(session, device_id=req["device_id"], alpha_2_country=country),
                              req["username"], md5(req["password"]))
         api = ApiClient(auth)
         mqtt = None
@@ -55,7 +63,7 @@ async def _run(req):
                 return {"ok": False, "error": "No supported vacuum found on that Ecovacs account" +
                         (f" ({other} device(s) are an older or unsupported type)." if other else ".")}
 
-            mqtt_config = await asyncio.to_thread(create_mqtt_config, device_id=req["device_id"], country=req["country"].lower())
+            mqtt_config = await asyncio.to_thread(create_mqtt_config, device_id=req["device_id"], country=country)
             mqtt = MqttClient(mqtt_config, auth)
             await mqtt.verify_config()
             device = Device(infos[0], auth)
@@ -66,11 +74,16 @@ async def _run(req):
 
             seen = {}
             got = asyncio.Event()
+            need = {"status": {"state", "battery"}, "rooms": {"rooms"}, "clean_rooms": {"state", "rooms"}}.get(action, {"state"})
+            if not cap.map:
+                need = need - {"rooms"}
+            if need <= seen.keys():
+                got.set()
 
             def listen(event_class, key, read):
                 async def on_event(event):
                     seen[key] = read(event)
-                    if "state" in seen and "battery" in seen:
+                    if need <= seen.keys():
                         got.set()
                 device.events.subscribe(event_class, on_event)
 
@@ -78,7 +91,7 @@ async def _run(req):
             listen(cap.battery.event, "battery", lambda e: e.value)
             if cap.fan_speed:
                 listen(cap.fan_speed.event, "fan_speed", lambda e: e.speed.name.lower())
-            listen(cap.error.event, "error", lambda e: e.description or (f"error {e.code}" if e.code else ""))
+            listen(cap.error.event, "error", lambda e: "" if e.code in OK_CODES else e.description or f"error {e.code}")
             if cap.map:
                 listen(cap.map.rooms.event, "rooms", lambda e: [{"id": r.id, "name": r.name} for r in e.rooms])
             try:
@@ -86,6 +99,11 @@ async def _run(req):
             except asyncio.TimeoutError:
                 pass
             name = _name(infos[0])
+
+            async def tell(command):
+                """Send one command. The library gives back an empty answer when the robot didn't take it."""
+                if not await device.execute_command(command):
+                    raise NotDone(f"{name} didn't do that. It may be offline or busy: check it in the Ecovacs app.")
 
             def status():
                 out = {"name": name, "state": seen.get("state"), "battery": seen.get("battery"),
@@ -97,15 +115,17 @@ async def _run(req):
                     return {"ok": False, "error": f"{name} didn't answer. It may be offline or asleep off its dock."}
                 return {"ok": True, **status()}
             if action == "rooms":
+                if "rooms" not in seen and "state" not in seen:
+                    return {"ok": False, "error": f"{name} didn't answer. It may be offline or asleep off its dock."}
                 return {"ok": True, "name": name, "rooms": [r["name"] for r in seen.get("rooms", [])]}
 
             if action in ("start", "pause", "resume", "stop"):
                 act = {"start": CleanAction.START, "pause": CleanAction.PAUSE, "resume": CleanAction.RESUME, "stop": CleanAction.STOP}[action]
-                await device.execute_command(cap.clean.action.command(act))
+                await tell(cap.clean.action.command(act))
             elif action == "dock":
-                await device.execute_command(cap.charge.execute())
+                await tell(cap.charge.execute())
             elif action == "find":
-                await device.execute_command(cap.play_sound.execute())
+                await tell(cap.play_sound.execute())
             elif action == "fan":
                 if not cap.fan_speed:
                     return {"ok": False, "error": f"{name} has no fan speed setting."}
@@ -113,7 +133,7 @@ async def _run(req):
                 speed = (req.get("speed") or "").lower().replace(" ", "_").replace("+", "_plus")
                 if speed not in choices:
                     return {"ok": False, "error": "Fan speed must be one of: " + ", ".join(choices)}
-                await device.execute_command(cap.fan_speed.set(choices[speed]))
+                await tell(cap.fan_speed.set(choices[speed]))
             elif action == "clean_rooms":
                 area = cap.clean.action.area if cap.map else None
                 rooms = seen.get("rooms") or []
@@ -127,7 +147,7 @@ async def _run(req):
                         matched.append(r["name"])
                 if not ids:
                     return {"ok": False, "error": "No room matched. Rooms I know: " + ", ".join(r["name"] for r in rooms)}
-                await device.execute_command(area(CleanMode.SPOT_AREA, ids, 1))
+                await tell(area(CleanMode.SPOT_AREA, ids, 1))
                 return {"ok": True, "name": name, "rooms": matched}
             return {"ok": True, "name": name}
         finally:
@@ -139,6 +159,8 @@ async def _run(req):
 
 
 def _friendly(exc):
+    if isinstance(exc, NotDone):
+        return str(exc)
     from deebot_client import exceptions as ex
     if isinstance(exc, ex.InvalidAuthenticationError):
         return "Ecovacs rejected the login. Check the email and password (it must be an Ecovacs account with a password, not a Google or Apple sign-in) and the country."

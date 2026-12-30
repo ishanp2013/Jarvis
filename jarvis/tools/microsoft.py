@@ -5,11 +5,13 @@ encrypted with Windows DPAPI, so only this Windows user can read it.
 """
 import datetime as dt
 import subprocess
+from urllib.parse import quote
 
 import httpx
 import msal
-import win32crypt
+import requests
 
+from . import net
 from ..config import HOME, settings
 
 AUTHORITY = "https://login.microsoftonline.com/consumers"
@@ -20,19 +22,16 @@ CACHE_FILE = HOME / "ms_token.bin"
 
 def _load_cache():
     cache = msal.SerializableTokenCache()
-    if CACHE_FILE.exists():
-        try:
-            blob = win32crypt.CryptUnprotectData(CACHE_FILE.read_bytes(), None, None, None, 0)[1]
-            cache.deserialize(blob.decode())
-        except Exception:
-            CACHE_FILE.unlink(missing_ok=True)
+    try:
+        cache.deserialize(net.read_locked(CACHE_FILE) or None)
+    except ValueError:
+        pass
     return cache
 
 
 def _save_cache(cache):
     if cache.has_state_changed:
-        blob = win32crypt.CryptProtectData(cache.serialize().encode(), "jarvis-ms", None, None, None, 0)
-        CACHE_FILE.write_bytes(blob)
+        net.write_locked(CACHE_FILE, cache.serialize(), "jarvis-ms")
 
 
 def _app():
@@ -62,21 +61,38 @@ def disconnect():
 def connected():
     if not settings["ms_enabled"] or not settings["ms_client_id"]:
         return False
-    try:
-        app, _ = _app()
-        return bool(app.get_accounts())
-    except Exception:
-        return False
+    return _signed_in()
+
+
+def _signed_in():      # read from the saved file, so being offline doesn't look like being signed out
+    return any(True for _ in _load_cache().search(msal.TokenCache.CredentialType.ACCOUNT))
+
+
+def expired():
+    """True when you had signed in but Microsoft ended it, until you sign in again."""
+    return bool(settings["ms_enabled"] and settings["ms_client_id"] and not _signed_in())
+
+
+_EXPIRED = "Your Microsoft sign-in has expired. Sign in again under Connections, Microsoft."
 
 
 def _token():
-    app, cache = _app()
-    accounts = app.get_accounts()
-    result = app.acquire_token_silent(SCOPES, account=accounts[0]) if accounts else None
+    try:
+        app, cache = _app()
+        accounts = app.get_accounts()
+        result = app.acquire_token_silent_with_error(SCOPES, account=accounts[0]) if accounts else None
+    except requests.RequestException as e:
+        raise RuntimeError("I couldn't reach Microsoft. Check your internet connection and try again.") from e
+    if result and "access_token" in result:
+        _save_cache(cache)
+        return result["access_token"]
+    why = (result or {}).get("error", "")
+    if accounts and why not in ("invalid_grant", "interaction_required", "login_required", "consent_required"):
+        raise RuntimeError(f"Microsoft isn't working properly right now{f' ({why})' if why else ''}. Try again later.")
+    for a in accounts:      # signed out for good: forget it, so another email account can take over
+        app.remove_account(a)
     _save_cache(cache)
-    if not result or "access_token" not in result:
-        raise RuntimeError("Microsoft sign-in has expired. Reconnect it in Integrations.")
-    return result["access_token"]
+    raise RuntimeError(_EXPIRED)
 
 
 _tz = None
@@ -92,14 +108,15 @@ def _windows_tz():
 
 def _req(method, path, **kw):
     headers = {"Authorization": f"Bearer {_token()}", "Prefer": f'outlook.timezone="{_windows_tz()}", outlook.body-content-type="text"'}
-    r = httpx.request(method, GRAPH + path, headers=headers, timeout=20, **kw)
+    with net.reach("Microsoft"):
+        r = httpx.request(method, GRAPH + path, headers=headers, timeout=20, **kw)
     if r.status_code >= 400:
         try:
             msg = r.json()["error"]["message"]
-        except Exception:
-            msg = r.text[:200]
-        raise RuntimeError(f"Microsoft Graph error {r.status_code}: {msg}")
-    return r.json() if r.content else {}
+        except (ValueError, KeyError, TypeError):
+            raise RuntimeError(f"Microsoft isn't working properly right now (error {r.status_code}). Try again later.") from None
+        raise RuntimeError(f"Microsoft error {r.status_code}: {msg}")
+    return net.body(r, "Microsoft") if r.content else {}
 
 
 def account_name():
@@ -125,12 +142,12 @@ def unread(limit=10):
 
 
 def search_mail(query, limit=10):
-    safe = query.replace('"', "")
+    safe = quote(query.replace('"', "").replace("\\", ""), safe="")
     return [_mail_row(m) for m in _req("GET", f'/me/messages?$search="{safe}"&$top={limit}&$select={_MAIL_FIELDS}').get("value", [])]
 
 
 def read_mail(msg_id):
-    m = _req("GET", f"/me/messages/{msg_id}?$select={_MAIL_FIELDS},body,toRecipients")
+    m = _req("GET", f"/me/messages/{quote(msg_id, safe='')}?$select={_MAIL_FIELDS},body,toRecipients")
     row = _mail_row(m)
     row["body"] = (m.get("body") or {}).get("content", "")[:8000]
     return row
@@ -144,7 +161,7 @@ def send_mail(to, subject, body):
 
 
 def reply_mail(msg_id, body):
-    _req("POST", f"/me/messages/{msg_id}/reply", json={"comment": body})
+    _req("POST", f"/me/messages/{quote(msg_id, safe='')}/reply", json={"comment": body})
     return "Reply sent."
 
 
@@ -154,25 +171,31 @@ def events(days=7):
     end = start + dt.timedelta(days=days)
     window = (f"startDateTime={start.isoformat()}&endDateTime={end.isoformat()}"
               "&$top=25&$select=subject,start,end,location,isAllDay").replace("+", "%2B")
-    out = []
+    out, read, problem = [], 0, None
     for cal in _req("GET", "/me/calendars?$select=id,name").get("value", []):
         try:
             rows = _req("GET", f"/me/calendars/{cal['id']}/calendarView?{window}").get("value", [])
-        except RuntimeError:
+        except RuntimeError as e:
+            problem = e
             continue  # one unreadable calendar shouldn't hide the rest
+        read += 1
         for e in rows:
             out.append({"subject": e.get("subject", ""), "start": e["start"]["dateTime"][:16], "end": e["end"]["dateTime"][:16],
                         "location": (e.get("location") or {}).get("displayName", ""), "all_day": e.get("isAllDay", False),
                         "calendar": cal.get("name", "")})
+    if problem and not read:      # no calendar could be read: that isn't the same as nothing planned
+        raise problem
     return sorted(out, key=lambda e: e["start"])[:25]
 
 
 def create_event(subject, start, end=None, location=""):
     """start/end are local ISO datetimes, e.g. 2026-11-04T15:00."""
-    s = dt.datetime.fromisoformat(start)
-    e = dt.datetime.fromisoformat(end) if end else s + dt.timedelta(hours=1)
+    s, whole_day = net.when(start)
+    e = net.when(end)[0] if end else s + dt.timedelta(hours=0 if whole_day else 1)
+    if whole_day:      # midnight to midnight, up to the day after the last one
+        s, e = (dt.datetime.combine(d, dt.time()) for d in (s.date(), max(s, e).date() + dt.timedelta(days=1)))
     body = {"subject": subject, "start": {"dateTime": s.isoformat(), "timeZone": _windows_tz()},
-            "end": {"dateTime": e.isoformat(), "timeZone": _windows_tz()}}
+            "end": {"dateTime": e.isoformat(), "timeZone": _windows_tz()}, "isAllDay": whole_day}
     if location:
         body["location"] = {"displayName": location}
     _req("POST", "/me/events", json=body)
@@ -187,22 +210,32 @@ def _default_list():
     return lists[0]["id"] if lists else None
 
 
+def _due(d):
+    """To Do stores your midnight as a UTC time, which can fall on the day before."""
+    t = (d or {}).get("dateTime", "")
+    if not t or d.get("timeZone") != "UTC" or t[11:16] == "00:00":
+        return t[:10]
+    return dt.datetime.fromisoformat(t[:19]).replace(tzinfo=dt.timezone.utc).astimezone().date().isoformat()
+
+
 def tasks(limit=20):
     lid = _default_list()
     if not lid:
         return []
     q = f"/me/todo/lists/{lid}/tasks?$filter=status ne 'completed'&$top={limit}"
-    return [{"title": t.get("title", ""), "due": (t.get("dueDateTime") or {}).get("dateTime", "")[:10],
+    return [{"title": t.get("title", ""), "due": _due(t.get("dueDateTime")),
              "importance": t.get("importance", "normal")} for t in _req("GET", q).get("value", [])]
 
 
 def add_task(title, due=None, reminder=None):
     lid = _default_list()
+    if not lid:
+        raise RuntimeError("I couldn't find a task list in your Microsoft To Do. Open To Do once, then ask me again.")
     body = {"title": title}
     if due:
-        body["dueDateTime"] = {"dateTime": dt.datetime.fromisoformat(due).strftime("%Y-%m-%dT00:00:00"), "timeZone": _windows_tz()}
+        body["dueDateTime"] = {"dateTime": net.when(due)[0].strftime("%Y-%m-%dT00:00:00"), "timeZone": _windows_tz()}
     if reminder:
         body["isReminderOn"] = True
-        body["reminderDateTime"] = {"dateTime": dt.datetime.fromisoformat(reminder).isoformat(), "timeZone": _windows_tz()}
+        body["reminderDateTime"] = {"dateTime": net.when(reminder)[0].isoformat(), "timeZone": _windows_tz()}
     _req("POST", f"/me/todo/lists/{lid}/tasks", json=body)
     return f"Added task '{title}'" + (" with a reminder." if reminder else ".")

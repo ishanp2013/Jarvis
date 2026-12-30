@@ -79,14 +79,14 @@ The dashboard has a tab for each part of Jarvis. The names and school items in t
 | **Briefings** | "Welcome back. You received 8 messages… I've prepared your science presentation…", spoken when you return, plus a Today tab on the laptop and phone. |
 | **Dashboard** | A holographic HUD: a 3D Jarvis core that pulses with your voice and his (a flat 2D core in low-power mode), a boot sequence, live system meters, and a **Team** tab that works like Discord: talk to Jarvis, watch the **#team** channel as agents hand work to each other, or chat directly with one specialist. |
 | **System control** | Operator makes folders; moves, copies and renames files; and runs Windows commands. Harmless things just happen. Only major actions ask first: deleting (always to the Recycle Bin), commands that change the system, restart/shutdown and risky buttons. Windows' own folders are never touched. |
-| **Jarvis and his team** | Jarvis talks to you and passes work to five specialists: **Scholar** (school, tasks), **Forge** (makes files), **Herald** (messages), **Operator** (laptop and phone), **Scout** (research). Each uses only its own tools, and only Herald can send, enforced in code. Common commands use no AI; a chat question costs 1 request; delegated work costs 2 or more. Scout searches the web before answering. |
+| **Jarvis and his team** | Jarvis talks to you and passes work to five specialists: **Scholar** (school, tasks), **Forge** (makes files), **Herald** (messages), **Operator** (laptop and phone), **Scout** (research). Each uses only its own tools, and only Herald has the tools for sending messages, enforced in code. Common commands use no AI; a chat question costs 1 request; delegated work costs 2 or more. Scout searches the web before answering. |
 
 ---
 
 ## Requirements
 
 - **Windows 10 or 11.**
-- **Python 3.11**, from python.org or the Microsoft Store (`py -3.11` must work in Command Prompt).
+- **Python 3.11**, from python.org or the Microsoft Store (other versions, like 3.12 or 3.13, don't work).
 - **A microphone and speakers.**
 - **About 1.5 GB of free disk space** for the Python packages and speech models.
 - **Optional:** an Android phone, for the phone features.
@@ -98,9 +98,9 @@ The dashboard has a tab for each part of Jarvis. The names and school items in t
 ## Install (step by step)
 
 ### Step 1: Install Python 3.11
-1. Get **Python 3.11** from <https://www.python.org/downloads/> or the Microsoft Store.
+1. Get **Python 3.11.9** (the last 3.11 with an installer) from <https://www.python.org/downloads/release/python-3119/>, or Python 3.11 from the Microsoft Store.
 2. During install, tick **"Add python.exe to PATH"**.
-3. Check it: open **Command Prompt** and type `py -3.11 --version`. It should print `Python 3.11.x`.
+3. Check it: open **Command Prompt** and type `py -3.11 --version`. It should print `Python 3.11.x`. (The Microsoft Store version has no `py`: type `python3.11 --version` instead.)
 
 ### Step 2: Get Jarvis
 Either:
@@ -176,7 +176,7 @@ Tips: close heavy programs if replies get slow (a 9B model uses about 6 GB of vi
 ### Choose how you talk to Jarvis
 Settings → **Listening → How do you want to talk to Jarvis?**
 - **Wake word:** say "Hey Jarvis" (or another phrase, see below). Good when your hands are busy.
-- **Press and talk:** hold a key while you speak and let go when you're done, with no wake word at all. Good in noisy rooms, or if you don't want a microphone listening all the time.
+- **Press and talk:** hold a key while you speak and let go when you're done, with no wake word at all. Good in noisy rooms, or if you don't want a microphone listening all the time: it's only open while you hold the key and when Jarvis asks you something.
   1. Pick **Press and talk**.
   2. Press **Change key**, then hold the key (or combination) you want and let go, for example `F8`, `Right Ctrl` or `Ctrl + Space`.
   3. It works in any window. To change it later, press **Change key** again.
@@ -333,8 +333,8 @@ While Jarvis is running, the bot answers **"who are you"** (and `/start`) by its
 - In **Connections → WhatsApp**, save contacts (name and number) so "send hi to Sam on WhatsApp" can open the right chat. Numbers stay on your PC.
 - **Checking replies:** ask "has Sam replied on WhatsApp?", "has Sam seen my message on WhatsApp?", "what did Sam say on WhatsApp?" or "check my WhatsApp". No AI request is used.
   - "Check my WhatsApp" reads only the chat list (names, times, last-message previews, unread counts); nothing is opened.
-  - Questions about one person open that chat in WhatsApp Desktop and read the messages it has loaded (usually the most recent few dozen): who sent each, when, whether yours were sent, delivered or read, and reactions like a 👍 on your message. Opening a chat marks its new messages as read, just like you opening it; afterwards Jarvis goes back to the chat you had open. It takes about 10 seconds.
-  - Only chats in the recent list (usually 15 to 20) can be opened. If WhatsApp is minimised, its window shows without taking focus, then goes back. WhatsApp Desktop has to be running.
+  - Questions about one person open that chat in WhatsApp Desktop and read the messages it has loaded (usually the most recent few dozen): who sent each, when, whether yours were sent, delivered or read, and reactions like a 👍 on your message. Opening a chat marks its new messages as read, just like you opening it; afterwards Jarvis goes back to the chat you had open, unless that was a group where only admins can post. It takes about 10 to 20 seconds.
+  - Older chats are found with WhatsApp's own search, and the search box is cleared afterwards. Groups where only admins can post work too. If WhatsApp is minimised, its window shows without taking focus, then goes back. WhatsApp Desktop has to be running.
   - Turn it off with **Connections → WhatsApp → Let Jarvis read the WhatsApp chat list**.
 
 ### Smart home (Home Assistant)
@@ -360,7 +360,7 @@ Do the [Discord basics](#discord-your-own-bot-the-basics) first (a bot token con
 Discord names like `xX_z0r0_Xx` are hard to say, so give each friend a nickname.
 1. **Connections → Discord → Friends' nicknames**.
 2. **Nickname you say:** for example `Zoro`.
-3. **Their Discord name, exactly:** their username (the part after the `@`) or their display name, copied exactly.
+3. **Their Discord name, exactly:** their username (the part after the `@`) or their display name, copied exactly. Use the username or user ID if you can: anyone can copy a display name, so with only that, Jarvis won't use your private note about them.
 4. **User ID (optional, makes matching exact):** in Discord turn on **Settings → Advanced → Developer Mode**, right-click the friend, and choose **Copy User ID**.
 5. **A short note about them (optional):** for example `huge Drake fan, plays Valorant, in my class`. Your assistant may use it naturally when chatting with **that friend only** ("my boss told me you're a huge Drake fan"). It never adds details beyond the note, and never shows one friend's note to another.
 6. Press **Add**. Every friend then appears in the list with their **own note box, always showing what's saved**. Change a note any time by typing in it and clicking away (it saves by itself, and says "Note saved."). To fix a friend's name or ID, press **Edit name / ID**, change it and press **Add**: their note is kept.
@@ -467,7 +467,7 @@ Every 45 minutes (or when you press **Check school now**), Jarvis:
 3. Works out what each one means: assignment, test, announcement or request, how important it is, the **real due date** ("next Thursday" becomes a date), and exactly what's asked.
 4. Adds assignments, tests and **anything someone asks you to do** ("can you bring my charger tomorrow?") to your **task list** on the Tasks tab, sorted by urgency, with where it came from.
 
-**Common sense about tasks.** Each message is sorted first: nothing to do, a quick action (never written up), a **Maybe** that waits for your yes (optional things such as sign-ups), or real work, which is the only kind he may prepare by himself. WhatsApp groups count only if they are on your school list. Every task from a message has **Source** (the original message) and **Not a task** (so he learns).
+**Common sense about tasks.** Login codes, password resets and sign-in alerts are skipped and never become tasks. Every other message is sorted first: nothing to do, a quick action (never written up), a **Maybe** that waits for your yes (optional things such as sign-ups), or real work, which is the only kind he may prepare by himself. WhatsApp groups count only if they are on your school list. Every task from a message has **Source** (the original message) and **Not a task** (so he learns).
 
 WhatsApp is read in the background only when its window is already open or you've been away from the keyboard for a minute, so it never pops up while you're working.
 5. Drafts replies to school emails as **approval cards**, with blanks like "[will / won't]" where only you can decide. Nothing is sent without your tap.
@@ -715,8 +715,8 @@ Good to know:
 - **Secrets:** API keys and tokens are kept in **Windows Credential Manager**, and Google/Microsoft sign-ins are encrypted with Windows DPAPI. Logs mask anything that looks like a secret.
 - **Microphone:** **Mic** closes it completely. Speech is recognised on your PC.
 - **Phone access:** the server listens only on your PC. Your phone reaches it through Tailscale, which covers only your own devices. Phones must be paired with a one-time code, and you can remove them at any time.
-- **Sends:** a message, email or post goes out only when your own words ask for it. If the AI decides to send something itself (for example after reading an email), you get an approval card. Instructions hidden inside emails or web pages are treated as data, never obeyed.
-- **Private mode** keeps personal data away from online AI. The school agent only sends items from your listed school senders.
+- **Sends:** a message, email or post from you goes out only when your own words ask for it. If a name isn't a clear match, he asks "Did you mean X?" and sends nothing. His own bots do a few things by themselves: the Discord one answers saved friends and tells them when you start focus mode (you can switch both off), and the Telegram and Slack ones say who they are when asked. If the AI decides to send something itself (for example after reading an email), you get an approval card. Instructions hidden inside emails or web pages are treated as data, never obeyed.
+- **Private mode** keeps personal data away from online AI, including online backup models. The school agent only sends items from your listed school senders.
 - **Never does:** unlock your phone, delete files, make purchases, create API keys, or use unofficial WhatsApp tools or self-bots. The Discord features only ever use **your own bot**, never your personal account or token, so they put your account at no risk.
 - **Discord assistant:** it only says what you wrote in "the only things it may say about me", never pretends to be you, refuses passwords and secrets, and asks you rather than guessing. Your friends' messages go only to your chosen AI model (and, with Private mode on, only to a local one).
 - **Focus mode:** it can close programs you listed (politely, so they can ask you to save) and redirect blocked websites; it never touches Windows itself, never reads page contents, and keeps your passkey only as a salted hash.

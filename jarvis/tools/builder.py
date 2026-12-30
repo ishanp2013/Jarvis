@@ -24,6 +24,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import system
 from ..config import HOME, settings
 
 log = logging.getLogger("builder")
@@ -55,6 +56,12 @@ _NOT_ABOUT_JARVIS = re.compile(r"\b(?:power ?point|presentation|slides?|document
                                r"email|message|task|to-?do|calendar|folder|website|game)\b", re.I)
 
 
+# Other things that have a theme or a look: only about Jarvis when he's named too ("add a Spotify button to your dashboard")
+_OTHER_THING = re.compile(r"\b(?:windows|chrome|edge|browser|firefox|opera|discord|spotify|youtube|telegram|whatsapp|slack|notion|steam|phone|laptop|computer|pc|"
+                          r"desktop|wallpaper|taskbar|keyboard|mouse|vs ?code|word|excel|notepad|terminal|house|room|lights?)\b", re.I)
+_JARVIS = re.compile(rf"\b(?:jarvis|yourself|your|(?:the|my) {_UI})(?!\w)", re.I)
+
+
 def wants_change(text):
     """The change being asked for, or None if this isn't a request to change Jarvis."""
     m = ASK_RE.match((text or "").strip().rstrip(".!?"))
@@ -63,7 +70,9 @@ def wants_change(text):
     if m.group("told"):
         return m.group("told")
     whole = m.group("plain") or m.group("self")
-    return None if _NOT_ABOUT_JARVIS.search(whole) else whole
+    if _NOT_ABOUT_JARVIS.search(whole) or _OTHER_THING.search(whole) and not _JARVIS.search(whole):
+        return None
+    return None if re.match(r"(?:give|send|show) me your code\b", whole, re.I) else whole
 
 
 TOOL_NAMES = {"claude": "Claude Code", "codex": "Codex"}
@@ -173,10 +182,37 @@ def _python():
     return str(w if w.exists() else exe)
 
 
+def _run(cmd, folder, seconds, **kw):
+    """Run a program in the working copy. Out of time, everything it started is ended too (ending only the launcher would leave the
+    rest running, and Jarvis waiting for it)."""
+    import psutil
+    late = threading.Event()
+
+    def end():
+        late.set()
+        for child in psutil.Process().children():
+            try:
+                if Path(child.cwd()) == Path(folder).resolve():
+                    system.kill_tree(child.pid)
+            except (psutil.Error, OSError):
+                pass
+
+    timer = threading.Timer(seconds, end)
+    timer.daemon = True
+    timer.start()
+    try:
+        r = subprocess.run(cmd, cwd=str(folder), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           creationflags=NO_WINDOW, **kw)
+    finally:
+        timer.cancel()
+    if late.is_set():
+        raise RuntimeError("It was taking too long, so I stopped it.")
+    return r
+
+
 def run_tests(folder):
     """The set of failing tests, or None if the tests could not run at all."""
-    r = subprocess.run([_python(), "-W", "ignore", "-m", "unittest", "discover", "-s", "tests"], cwd=str(folder), capture_output=True,
-                       text=True, encoding="utf-8", errors="replace", timeout=900, creationflags=NO_WINDOW)
+    r = _run([_python(), "-W", "ignore", "-m", "unittest", "discover", "-s", "tests"], folder, 900)
     out = r.stderr or ""
     if not re.search(r"^Ran \d+ test", out, re.M):
         return None
@@ -205,10 +241,9 @@ def screenshot(folder, target):
 
 
 def run_claude(folder, request):
-    r = subprocess.run([cli(), "-p", GUIDE + request, "--output-format", "text", "--permission-mode", "acceptEdits",
-                        "--tools", "Read,Edit,Write,Glob,Grep", "--strict-mcp-config", "--setting-sources", "project"],
-                       cwd=str(folder), capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
-                       stdin=subprocess.DEVNULL, timeout=int(settings.get("builder_timeout_min") or 20) * 60)
+    r = _run([cli(), "-p", GUIDE + request, "--output-format", "text", "--permission-mode", "acceptEdits",
+              "--tools", "Read,Edit,Write,Glob,Grep", "--strict-mcp-config", "--setting-sources", "project"],
+             folder, int(settings.get("builder_timeout_min") or 20) * 60, stdin=subprocess.DEVNULL)
     said = (r.stdout or "").strip() or (r.stderr or "").strip()
     if r.returncode != 0:
         raise RuntimeError(f"Claude Code stopped with an error: {said[-300:]}")
@@ -224,8 +259,7 @@ def run_codex(folder, request):
         if os.name == "nt":
             cmd += ["-c", "windows.sandbox=unelevated"]                  # the Windows sandbox that needs no admin approval
         # the request goes in on stdin ("-"): a .cmd launcher would mangle a many-line argument
-        r = subprocess.run(cmd + ["-"], input=GUIDE + request, cwd=str(folder), capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", creationflags=NO_WINDOW, timeout=int(settings.get("builder_timeout_min") or 20) * 60)
+        r = _run(cmd + ["-"], folder, int(settings.get("builder_timeout_min") or 20) * 60, input=GUIDE + request)
         reply = last.read_text(encoding="utf-8", errors="replace").strip() if last.exists() else ""
     if r.returncode != 0:
         raise RuntimeError(f"Codex stopped with an error: {(r.stderr or r.stdout or '').strip()[-300:]}")
@@ -237,7 +271,7 @@ class Builder:
         """say(text, asking): speak; show_card(job_id, preview, images): the approval card; restart(): restart Jarvis."""
         self.store, self.say, self.show_card, self.restart = store, say, show_card, restart
         self.work = Path(work or HOME / "builder")
-        self.busy = False
+        self.busy, self.born = False, time.time()
 
     # ---------------- 1. build in a copy
     def start(self, request):
@@ -275,7 +309,7 @@ class Builder:
                 self.say(f"I didn't change anything. {summary[:250]}", False)
                 return
             patch.write_bytes(diff)
-            files = _git("diff", "--cached", "--name-only", base, cwd=tree).decode("utf-8", "replace").split()
+            files = _git("-c", "core.quotepath=off", "diff", "--cached", "--name-only", base, cwd=tree).decode("utf-8", "replace").splitlines()
             self.store.update_job(job_id, step="tests")
             after = run_tests(tree)
             new = None if after is None else sorted(after - baseline)
@@ -311,7 +345,12 @@ class Builder:
         self.show_card(job_id, preview, images)
 
     def restore(self):
-        """Put the cards back for changes that were still waiting when Jarvis last closed."""
+        """Put the cards back for changes that were still waiting when Jarvis last closed, and close the ones he was in the middle of."""
+        for j in self.store.jobs(states=("queued", "running"), limit=50):
+            if j["kind"] == "builder" and j["created"] < self.born:
+                self.store.update_job(j["id"], state="failed", error="Jarvis closed before this was finished.")
+                if self.work.resolve() in Path(j["data"].get("dir") or "x").resolve().parents:
+                    self._cleanup(Path(j["data"]["dir"]))
         for j in self.store.jobs(states=("ready",), limit=50):
             if j["kind"] == "builder" and Path(j["data"].get("dir", "?"), "change.patch").exists():
                 self.card(j["id"])

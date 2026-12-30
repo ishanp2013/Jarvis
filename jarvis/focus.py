@@ -21,8 +21,6 @@ import threading
 import time
 from urllib.parse import quote
 
-import psutil
-
 from .config import settings
 
 log = logging.getLogger("focus")
@@ -68,7 +66,10 @@ def host_of(text):
 
 def domain_of(text):
     """What to store for 'a pasted URL or domain': 'https://www.veck.io/play?x=1' -> 'veck.io'."""
-    return host_of(text) or re.sub(r"^www\.", "", (text or "").strip().lower()).strip("/")
+    name = host_of(text) or re.sub(r"^www\.", "", (text or "").strip().lower()).strip("/")
+    if name in APP_SITES:                              # just "youtube"
+        return APP_SITES[name][0]
+    return name + ".com" if re.fullmatch(r"[a-z0-9-]{2,}", name) and name != "localhost" else name
 
 
 def site_matches(host, domain):
@@ -81,15 +82,44 @@ def is_local(host):
 
 BROWSER_TITLES = ("microsoft edge", "google chrome", "brave", "vivaldi", "opera", "mozilla firefox")
 APP_SITES = {"instagram": ("instagram.com",), "tiktok": ("tiktok.com",), "youtube": ("youtube.com",), "facebook": ("facebook.com",),
-             "snapchat": ("snapchat.com",), "twitter": ("twitter.com", "x.com"), "reddit": ("reddit.com",), "netflix": ("netflix.com",),
+             "snapchat": ("snapchat.com",), "twitter": ("twitter.com", "x.com"), "x": ("x.com", "twitter.com"), "reddit": ("reddit.com",), "netflix": ("netflix.com",),
              "twitch": ("twitch.tv",), "capcut": ("capcut.com",)}
 
 
+# programs whose file isn't called what people call them (names without spaces)
+APP_FILES = {"word": ("winword",), "powerpoint": ("powerpnt",), "excel": ("excel",), "access": ("msaccess",), "publisher": ("mspub",),
+             "outlook": ("outlook", "olk"), "teams": ("ms-teams", "msteams", "teams"), "edge": ("msedge",), "explorer": ("explorer", "iexplore"),
+             "vscode": ("code",), "visualstudiocode": ("code",), "code": ("code",), "visualstudio": ("devenv",), "paint": ("mspaint",),
+             "acrobat": ("acrobat", "acrord32"), "reader": ("acrobat", "acrord32"), "acrobatreader": ("acrobat", "acrord32"),
+             "premiere": ("adobepremierepro",), "calculator": ("calculatorapp", "calculator"), "epicgames": ("epicgameslauncher",),
+             "roblox": ("robloxplayerbeta", "robloxplayerlauncher", "windows10universal"), "obs": ("obs64", "obs32"), "obsstudio": ("obs64", "obs32"),
+             "steam": ("steam", "steamwebhelper"), "leagueoflegends": ("leagueclient", "leagueclientux"), "vlcmediaplayer": ("vlc",)}
+
+
 def app_matches(exe, entry):
-    """Does the running program name `exe` ('capcut', 'instagram') match a list entry ('CapCut', 'instagram.exe')?"""
+    """Does the running program name `exe` ('capcut', 'winword') match a list entry ('CapCut', 'instagram.exe', 'Microsoft Word')?"""
     e = re.sub(r"\.exe$", "", (entry or "").strip().lower()).replace(" ", "")
     x = (exe or "").strip().lower().replace(" ", "")
-    return bool(e and x) and (x == e or x.startswith(e) or (len(e) >= 4 and e in x))
+    if not e or not x:
+        return False
+    files = APP_FILES.get(e) or APP_FILES.get(re.sub(r"^(?:microsoft|google|adobe|ms)", "", e))
+    if x == e or x in (files or ()):
+        return True
+    if files and len(e) < 5:      # "word" isn't WordPad, "code" isn't Code::Blocks
+        return False
+    if len(e) < 4:                # "x" isn't Xbox, but "vlc" is vlc64
+        return x.startswith(e) and x[len(e):].isdigit()
+    maker = re.sub(r"^(?:microsoft|google|adobe)(?=\w{4})", "", e)
+    return e in x or x == maker
+
+
+# "I finished my chemistry assignment", "I have to leave for class": a reason to end strict focus mode, said without "end focus mode"
+END_REASON_RE = re.compile(
+    r"^(?:ok(?:ay)?,? |hey |jarvis,? |so |well,? )*(?:"
+    r"(?:i|we)(?:'?ve| have| am|'?m|'?re)? (?:just |now |already |finally )*(?:finished|completed|done) (?:with )?(?:all )?(?:of )?(?:my|the|our|today'?s|this)\b.{3,}"
+    r"|(?:i|we)(?:'?ve| have)?(?: really| now)* (?:got to|gotta|have to|need to|must) (?:go|leave|head|get going|catch|pick up)\b.*"
+    r"|(?:my|the) .{2,40} (?:is|are) (?:finished|done|complete)(?: now)?"
+    r"|(?:it'?s|there'?s|there is|this is) an emergency\b.*)$", re.I)
 
 
 # ------------------------------------------------------------------ the strict-mode secrets
@@ -163,9 +193,11 @@ def _key(vk=0, scan=0, flags=0):
 
 
 def type_text(text):
-    for ch in text:
-        _key(0, ord(ch), 0x0004)           # KEYEVENTF_UNICODE
-        _key(0, ord(ch), 0x0004 | 0x0002)  # ... key up
+    units = text.encode("utf-16-le", "surrogatepass")      # an emoji is two of these
+    for i in range(0, len(units), 2):
+        code = int.from_bytes(units[i:i + 2], "little")
+        _key(0, code, 0x0004)           # KEYEVENTF_UNICODE
+        _key(0, code, 0x0004 | 0x0002)  # ... key up
 
 
 def press(vk, ctrl=False):
@@ -212,58 +244,75 @@ def pause_app_toasts():
     Safe to call again: it also catches apps that showed their first notification meanwhile."""
     import winreg
     done = list(settings.get("focus_app_toasts_off") or [])
-    changed = 0
+    names = [n for n, on in _app_toasts() if on and n not in done]
+    if not names:
+        return 0
+    settings.update({"focus_app_toasts_off": done + names})      # remembered first: a crash halfway can't leave them off for good
+    return sum(_app_toast(n, 0) for n in names)
+
+
+def _app_toasts():
+    """[(app, is on)] for every app in Windows' notification settings."""
+    import winreg
+    out = []
     try:
         base = winreg.OpenKey(winreg.HKEY_CURRENT_USER, APP_TOAST_KEY)
     except OSError:
-        return 0
+        return out
     with base:
-        i = 0
+        names = []
         while True:
             try:
-                name = winreg.EnumKey(base, i)
+                names.append(winreg.EnumKey(base, len(names)))
             except OSError:
                 break
-            i += 1
-            if name in done:
-                continue
+        for name in names:
             try:
-                with winreg.OpenKey(base, name, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+                with winreg.OpenKey(base, name) as k:
                     try:
-                        enabled = int(winreg.QueryValueEx(k, "Enabled")[0])
+                        out.append((name, bool(int(winreg.QueryValueEx(k, "Enabled")[0]))))
                     except OSError:
-                        enabled = 1                                   # no value = on
-                    if enabled:
-                        winreg.SetValueEx(k, "Enabled", 0, winreg.REG_DWORD, 0)
-                        done.append(name)
-                        changed += 1
+                        out.append((name, True))      # no value = on
             except OSError:
                 continue
-    settings.update({"focus_app_toasts_off": done})
-    return changed
+    return out
+
+
+def _app_toast(name, on):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APP_TOAST_KEY + "\\" + name, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, "Enabled", 0, winreg.REG_DWORD, on)
+        return True
+    except OSError:
+        return False
+
+
+def repair_notifications():
+    """Switch every app's notifications back on, and return the apps that were off. For a PC where an older version of Jarvis left them
+    off without remembering which: it can't tell those from apps you switched off yourself, so it only runs when you ask for it."""
+    off = [n for n, on in _app_toasts() if not on]
+    fixed = [n for n in off if _app_toast(n, 1)]
+    set_toasts(True)
+    return fixed
 
 
 def resume_app_toasts():
-    import winreg
     for name in list(settings.get("focus_app_toasts_off") or []):
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APP_TOAST_KEY + "\\" + name, 0, winreg.KEY_SET_VALUE) as k:
-                winreg.SetValueEx(k, "Enabled", 0, winreg.REG_DWORD, 1)
-        except OSError:
-            pass
+        _app_toast(name, 1)
     settings.update({"focus_app_toasts_off": []})
 
 
-def set_toasts(on):
-    """Windows' own 'notifications from apps' switch (no admin rights needed), plus every app's own switch."""
+def set_toasts(on, apps=None):
+    """Windows' own 'notifications from apps' switch (no admin rights needed), plus every app's own switch (apps: when those differ)."""
     import winreg
     try:
-        pause_app_toasts() if not on else resume_app_toasts()
+        resume_app_toasts() if (on if apps is None else apps) else pause_app_toasts()
     except Exception:
         log.exception("per-app notifications")
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, TOAST_KEY) as k:
         winreg.SetValueEx(k, "ToastEnabled", 0, winreg.REG_DWORD, 1 if on else 0)
-    settings.update({"focus_toasts_off": not on})         # remember it's us who switched them off, so a crash can never leave them off
+    settings.update({"focus_toasts_off": not on and not apps})         # remember it's us who switched them off, so a crash can never leave them off
     try:                    # best effort: some Windows builds forbid writing this policy without admin rights (it then does nothing)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, TOAST_POLICY_KEY) as k:
             if on:
@@ -292,6 +341,10 @@ JUDGE_SYSTEM = ("You help a student stay focused while studying. They turned on 
                 "'for a break', 'music', 'because I want to', trending videos, games, social media scrolling). Be strict but fair. "
                 "Reply with JSON only: {\"approve\": true|false, \"minutes\": <1 to 10, only if approved>, "
                 "\"reply\": \"one short sentence to the student\"}.")
+
+
+def _yes(v):
+    return v is True or str(v).strip().lower() in ("true", "yes")
 
 
 class Focus:
@@ -324,6 +377,7 @@ class Focus:
         s = settings.get("focus_session") or {}
         if s and s.get("ends_at", 0) > time.time():
             self.session = s
+            self.passes, self.approvals = dict(s.get("passes") or {}), int(s.get("approvals") or 0)      # a restart gives no new exceptions
             log.info("resuming focus mode until %s", time.strftime("%H:%M", time.localtime(s["ends_at"])))
         elif s:
             self._restore_toasts(s)
@@ -350,16 +404,24 @@ class Focus:
         Settings can't be used to escape it."""
         snap = (self.session or {}).get("lists")
         if snap:
-            return clean_list(snap.get(f"{mode}_apps")), clean_list(snap.get(f"{mode}_sites"))
-        return clean_list(settings.get(f"focus_{mode}_apps")), clean_list(settings.get(f"focus_{mode}_sites"))
+            return clean_list(snap.get(f"{mode}_apps")), [domain_of(d) for d in clean_list(snap.get(f"{mode}_sites"))]
+        return clean_list(settings.get(f"focus_{mode}_apps")), [domain_of(d) for d in clean_list(settings.get(f"focus_{mode}_sites"))]
 
-    def _passed(self, key):
-        return self.passes.get(key, 0) > time.time()
+    def _passes(self):
+        """The exceptions that still hold: [("app", "capcut"), ("site", "youtube.com")]."""
+        now = time.time()
+        return [k.split(":", 1) for k, until in list(self.passes.items()) if until > now]
 
     def _app_passed(self, exe):
-        """An approved exception for this program ('app:capcut' covers a program called capcutapp too)."""
-        now = time.time()
-        return any(k.startswith("app:") and exp > now and app_matches(exe, k[4:]) for k, exp in self.passes.items())
+        """An approved exception for this program ('app:capcut' covers a program called capcutapp too), or for its website."""
+        return any(app_matches(exe, name) if kind == "app" else
+                   any(name in sites and app_matches(exe, app) for app, sites in APP_SITES.items()) or app_matches(exe, name.split(".")[0])
+                   for kind, name in self._passes())
+
+    def _site_passed(self, host):
+        """An approved exception for this website, or for the app it belongs to."""
+        return any(site_matches(host, d) for kind, name in self._passes()
+                   for d in ([name] if kind == "site" else APP_SITES.get(name) or [name.replace(" ", "") + ".com"]))
 
     def app_blocked(self, exe, mode=None):
         mode = mode or (self.session or {}).get("mode") or settings.get("focus_mode", "block")
@@ -380,7 +442,7 @@ class Focus:
         apps, _ = self._lists("block")
         for a in apps:
             name = re.sub(r"\.exe$", "", a.strip().lower())
-            if len(name) >= 4 and name in t and not self._app_passed(name):
+            if (name in t if len(name) >= 4 else name and re.match(rf"{re.escape(name)}(?: [-–|(/]|$)", t)) and not self._app_passed(name):
                 return True
         return False
 
@@ -392,7 +454,7 @@ class Focus:
         sites = list(sites) + [d for a in apps for d in APP_SITES.get(re.sub(r"\.exe$", "", a.strip().lower()), ())]   # blocking "Instagram" also blocks instagram.com
         listed = any(site_matches(host, d) for d in sites)
         blocked = listed if mode == "block" else not listed
-        return blocked and not any(self._passed(f"site:{d}") for d in {host, *host_parts(host)})
+        return blocked and not self._site_passed(host)
 
     # ---- what would happen
     def preview(self, mode=None):
@@ -401,7 +463,9 @@ class Focus:
         mode = mode or settings.get("focus_mode", "block")
         out = []
         for hwnd, title, exe, pid in win._windows():
-            if self.app_blocked(exe, mode) and exe not in out:
+            if exe.lower().startswith("applicationframehost") and title:      # Microsoft Store apps: the title is their name
+                exe = title
+            if (self.app_blocked(exe, mode) or mode == "block" and self.pwa_blocked(exe, title)) and exe not in out:
                 out.append(exe)
         return out
 
@@ -417,7 +481,7 @@ class Focus:
             if strict and not settings.get("focus_passkey"):
                 log.info("strict focus without a passkey: the long puzzle is the only way out")
             s = {"started": time.time(), "ends_at": time.time() + minutes * 60, "mode": mode, "strict": strict,
-                 "toasts_before": get_toasts() if settings.get("focus_pause_notifications", True) else None,
+                 "toasts_before": (1 if settings.get("focus_toasts_off") else get_toasts()) if settings.get("focus_pause_notifications", True) else None,
                  "lists": {f"{m}_{k}": clean_list(settings.get(f"focus_{m}_{k}")) for m in ("block", "allow") for k in ("apps", "sites")}}
             if s["toasts_before"] is not None:
                 try:
@@ -444,7 +508,7 @@ class Focus:
     def _restore_toasts(self, s):
         if s.get("toasts_before") is not None:
             try:
-                set_toasts(bool(s["toasts_before"]))
+                set_toasts(bool(s["toasts_before"]), apps=True)      # the apps we switched off come back either way
             except Exception:
                 log.exception("couldn't restore notifications")
 
@@ -492,25 +556,34 @@ class Focus:
         reason = (reason or "").strip()
         if len(reason.split()) < 4:
             return {"ok": False, "reply": "Tell me why you want to stop: what did you finish, or what came up?"}
-        verdict = {}
-        if self.judge:
-            try:
-                from . import ai
-                verdict = ai.parse_json(self.judge(END_SYSTEM, f"Their reason for ending focus mode: {reason}")) or {}
-            except Exception:
-                log.exception("judge failed")
-        if not verdict.get("approve"):
+        verdict = self._judge(END_SYSTEM, f"Their reason for ending focus mode: {reason}")
+        if verdict is None:
+            return {"ok": False, "reply": "I can't check your reason, because the AI isn't answering. Try again in a moment, or use your passkey or the puzzle."}
+        if not _yes(verdict.get("approve")):
             self.denied_until["end"] = time.time() + DENY_COOLDOWN
             return {"ok": False, "reply": str(verdict.get("reply") or "That doesn't sound like a reason to stop. You can also use your passkey or the puzzle.")[:200]}
         self.finish("Focus mode ended: " + reason[:80])
         return {"ok": True, "reply": str(verdict.get("reply") or "Okay, focus mode is off. Nice work.")[:200]}
 
+    def _judge(self, system, prompt):
+        """The AI's decision, or None when it couldn't give one (that is no reason to refuse yours)."""
+        if not self.judge:
+            return None
+        try:
+            from . import ai
+            got = ai.parse_json(self.judge(system, prompt))
+        except Exception:
+            log.exception("judge failed")
+            return None
+        got = got[0] if isinstance(got, list) and got else got
+        return got if isinstance(got, dict) and "approve" in got else None
+
     def set_passkey(self, new, old=None):
-        if self.session and self.session["strict"] and not (old and check_passkey(old, settings.get("focus_passkey") or "")):
-            return {"ok": False, "error": "Strict focus is on: you can't change the passkey now."}
         stored = settings.get("focus_passkey")
-        if stored and not self.session and old is not None and not check_passkey(old, stored):
-            return {"ok": False, "error": "The old passkey isn't right."}
+        if self.session and self.session["strict"] and not (old and check_passkey(old, stored or "")):
+            return {"ok": False, "error": "Strict focus is on: you can't change the passkey now."}
+        if stored and not check_passkey(str(old or ""), stored):
+            return {"ok": False, "error": "That isn't your current passkey." if old else "Type your current passkey first."}
         new = (new or "").strip()
         if len(new) < 6:
             return {"ok": False, "error": "Use at least 6 characters."}
@@ -521,8 +594,12 @@ class Focus:
     def _key_for(self, target):
         """'youtube' or 'youtube.com' -> 'site:youtube.com' (when it is one of the sites); 'instagram' -> 'app:instagram'."""
         target = re.sub(r"[.]exe$", "", (target or "").strip().lower())
+        target = re.sub(r"^(?:the|my) | (?:app|website|site|page)$", "", target)
         if "." in target and " " not in target:
-            return f"site:{domain_of(target)}"
+            host = domain_of(target)
+            apps, sites = self._lists("block")      # m.youtube.com is blocked by youtube.com, so that is what gets the exception
+            sites = sites + [d for a in apps for d in APP_SITES.get(a, ())]
+            return "site:" + next((d for d in sites if site_matches(host, d)), re.sub(r"^(?:m|mobile)\.(?=.+\.)", "", host))
         for mode in ("block", "allow"):
             for d in self._lists(mode)[1]:
                 if d.split(".")[0] == target:
@@ -544,19 +621,20 @@ class Focus:
             return {"ok": False, "reply": f"You've used your {MAX_APPROVALS} exceptions for this session. Finish studying, or end focus mode with your passkey."}
         if len(reason.split()) < 4 or len(reason) < 15:
             return {"ok": False, "reply": "Give me a real reason: what exactly do you need it for?"}
-        verdict = {}
-        if self.judge:
-            try:
-                from . import ai
-                verdict = ai.parse_json(self.judge(JUDGE_SYSTEM, f"They want: {target}\nTheir reason: {reason}")) or {}
-            except Exception:
-                log.exception("judge failed")
-        if not verdict.get("approve"):
+        verdict = self._judge(JUDGE_SYSTEM, f"They want: {target}\nTheir reason: {reason}")
+        if verdict is None:
+            return {"ok": False, "reply": "I can't check your reason, because the AI isn't answering. Try again in a moment."}
+        if not _yes(verdict.get("approve")):
             self.denied_until[key] = time.time() + DENY_COOLDOWN
             return {"ok": False, "reply": str(verdict.get("reply") or "That doesn't sound like studying. Back to work.")[:200]}
-        minutes = max(1, min(MAX_PASS_MINUTES, int(verdict.get("minutes") or 5)))
-        self.passes[key] = time.time() + minutes * 60
-        self.approvals += 1
+        said = re.search(r"\d+", str(verdict.get("minutes") or ""))      # also "5 minutes"
+        minutes = max(1, min(MAX_PASS_MINUTES, int(said.group()) if said else 5))
+        with self.lock:
+            self.passes[key] = time.time() + minutes * 60
+            self.approvals += 1
+            if self.session is s:
+                s.update(passes=dict(self.passes), approvals=self.approvals)
+                settings.update({"focus_session": s})
         log.info("focus exception %s for %d min: %s", key, minutes, reason[:80])
         return {"ok": True, "minutes": minutes, "reply": str(verdict.get("reply") or f"Okay, {minutes} minutes.")[:200]}
 
@@ -604,15 +682,15 @@ class Focus:
                 win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)  # polite close: the app can still ask to save
                 self.blocked["apps"] += 1
                 self._announce(f"app:{exe}", exe, "app")
-            elif now - first > 12 and s["mode"] == "block":          # a listed app that ignored the polite close
-                try:
-                    p = psutil.Process(pid)
-                    pn = re.sub(r"\.exe$", "", p.name().lower())
-                    if pn.startswith("applicationframehost") or pn in BROWSERS:    # never kill the shared Store-app host or a whole browser
-                        continue
-                    p.terminate()
-                except psutil.Error:
-                    pass
+            elif now - first > 12 and s["mode"] == "block" and now - self._cool.get(("min", hwnd), 0) > 20:
+                # A listed app that is still open. It may be asking whether to save, so it is never forced to close: its window is put away.
+                self._cool[("min", hwnd)] = now
+                if not win32gui.IsWindowEnabled(hwnd):               # a "save your work?" box is open in front of it
+                    continue
+                win32gui.ShowWindow(hwnd, win32con.SW_SHOWMINNOACTIVE)
+                if (hwnd, "told") not in self._asked:
+                    self._asked[(hwnd, "told")] = now
+                    self.notify(f"{exe} hasn't closed. If it's asking about unsaved work, answer it and it will close.")
         live = {w[0] for w in wins}
         for h in [h for h in self._first_close if h not in live]:
             self._first_close.pop(h, None)
@@ -643,9 +721,3 @@ class Focus:
         self.notify(f"Focus mode blocked {name}. " + ("Tell me why you need it if it's for studying." if self.session and self.session["strict"] else ""))
         if kind == "app":
             self.say(f"Focus mode is on, so I closed {name}. If you really need it for studying, tell me why.")
-
-
-def host_parts(host):
-    """'a.b.youtube.com' -> {'b.youtube.com', 'youtube.com'}: the parent domains an exception could be recorded under."""
-    parts = host.split(".")
-    return {".".join(parts[i:]) for i in range(len(parts) - 1)}

@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import httpx
@@ -257,9 +258,20 @@ class PhoneLink:
         self.stopped = threading.Event()     # set when the phone is unpaired or paired again
         self.about = ""              # what Jarvis rang about, when the caller is answering that
         self.live = screencast.Screencast(self)      # the laptop's screen on the phone, while the app is showing it
+        self.ahead = 0.0             # seconds Google's clock is ahead of this laptop's (the phone uses Google's)
         self._creds = None
         self._lock = threading.Lock()
         self.http = httpx.Client(timeout=20)     # one open connection: a new one for each message costs a second
+
+    def now(self):
+        """The time by Google's clock, so a laptop clock that is a few minutes off doesn't make every message look old."""
+        return time.time() + self.ahead
+
+    def _set_clock(self, response):
+        try:
+            self.ahead = parsedate_to_datetime(response.headers["date"]).timestamp() - time.time()
+        except (KeyError, ValueError, TypeError):
+            pass       # no usable date: keep what we had
 
     # ---------- talking to the database
     def headers(self):
@@ -276,6 +288,7 @@ class PhoneLink:
         r = self.http.request(method, f"{self.db}/{path}.json" + ("?print=silent" if quiet else ""), headers=self.headers(),
                               content=None if data is None else json.dumps(data))
         r.raise_for_status()
+        self._set_clock(r)
         return r
 
     def send(self, message):
@@ -313,10 +326,10 @@ class PhoneLink:
         except Exception:
             log.warning("ignored a message that wasn't from the paired phone")
             return False
-        if not (text or view is not None) or abs(time.time() - sent) > MAX_AGE or message_id in self.seen:
+        if not (text or view is not None) or abs(self.now() - sent) > MAX_AGE or message_id in self.seen:
             return False
-        self.seen[message_id] = time.time()
-        for old in [k for k, t in self.seen.items() if time.time() - t > MAX_AGE * 2]:
+        self.seen[message_id] = self.now()
+        for old in [k for k, t in self.seen.items() if self.now() - t > MAX_AGE * 2]:
             del self.seen[old]
         if view is not None:                     # the app is showing the screen (or has just closed it)
             self.live.ask(view, data.get("got") or 0)
@@ -349,7 +362,7 @@ class PhoneLink:
         if not any(about[:80] in m["text"] or m["role"] == "assistant" and len(m["text"]) > 20 and m["text"] in about
                    for m in brain.store.recent_messages(8)):
             brain.store.add_message("assistant", about)
-        for card in brain.pending.values():      # he rang to ask this, so a "yes" on this call may answer it
+        for card in list(brain.pending.values()):      # he rang to ask this, so a "yes" on this call may answer it
             asked = (card.get("args") or {}).get("what") or ""
             if card.get("tool") == "computer_confirm" and asked and asked[:200] in about:
                 self.cards.add(card["id"])
@@ -406,7 +419,11 @@ class PhoneLink:
                 text = self.inbox.get(timeout=1)
             except queue.Empty:
                 continue
-            self.answer(text)
+            try:
+                self.answer(text)
+            except Exception:            # one bad request must not end the call for good
+                log.exception("answering the phone")
+                self.send({"type": "reply", "text": "Something went wrong on the laptop. Please ask me again.", "audio": ""})
 
     def _heartbeat(self):
         while not self.stopped.is_set():
@@ -420,6 +437,7 @@ class PhoneLink:
         headers = {**self.headers(), "Accept": "text/event-stream"}
         with httpx.stream("GET", f"{self.db}/up.json", headers=headers, timeout=httpx.Timeout(20, read=40)) as r:
             r.raise_for_status()
+            self._set_clock(r)
             event = ""
             for line in r.iter_lines():
                 if self.stopped.is_set():      # an old link must not eat messages meant for the new one

@@ -54,24 +54,53 @@ function ago(t) {
   return h < 24 ? `${h} h ago` : new Date(t).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-let es = null;
+let es = null, dropped = false, started = false, retry = null, early = null;
+const later = (ms) => { clearTimeout(retry); retry = setTimeout(check, ms); };   // only ever one retry waiting
+
 function listen() {
   if (es) es.close();
   es = new EventSource("/events" + (window.JARVIS_TOKEN ? "?token=" + encodeURIComponent(window.JARVIS_TOKEN) : ""));
-  es.onopen = () => setOnline(true);
+  es.onopen = () => { setOnline(true); if (dropped) { dropped = false; catchUp(); } };
   es.onmessage = (e) => { const m = JSON.parse(e.data); onEvent(m.kind, m.data); };
-  es.onerror = () => { es.close(); es = null; setTimeout(check, 3000); };
+  es.onerror = () => { if (es) es.close(); es = null; dropped = true; later(3000); };
 }
 
+let checking = false;
 async function check() {
-  try { await call("ping"); if (!es) listen(); } catch (e) { if (!(e instanceof NotPaired)) setTimeout(check, 10000); }
+  if (checking) return;
+  checking = true;
+  try {
+    if (!started) await start();
+    else { await call("ping"); if (!es) listen(); }
+  } catch (e) { if (!(e instanceof NotPaired)) later(10000); }
+  finally { checking = false; }
+}
+
+// Draws the chat and the waiting cards as they are on the laptop now.
+function show(init) {
+  const missed = (early || []).filter((m) => !init.history.slice(-10).some((h) => h.text === m.text)); early = null;
+  $("#chat").innerHTML = "";
+  init.history.concat(missed).forEach(addMessage);
+  $$("#approvals .approval").forEach((el) => { if (!init.pending.some((p) => "ap-" + p.id === el.id)) el.remove(); });
+  init.pending.forEach(showApproval);
+  state = init.state;
+}
+
+// The connection dropped for a moment: fetch what was sent meanwhile.
+async function catchUp() {
+  early = [];
+  try {
+    const init = await call("init"); show(init);
+    const last = init.history[init.history.length - 1];
+    if (awaitingReply && last && last.role === "assistant") { awaitingReply = false; say(last.text); }
+  } catch { const kept = early || []; early = null; kept.forEach(addMessage); }
 }
 
 function onEvent(kind, d) {
   switch (kind) {
     case "state": state = d.state; break;
     case "voice_level": voiceLevel = d.rms; break;
-    case "message": addMessage(d); if (d.role === "assistant" && awaitingReply) { awaitingReply = false; say(d.text); } break;
+    case "message": addMessage(d); if (d.role === "assistant" && awaitingReply && !d.note && (d.channel || "jarvis") === "jarvis") { awaitingReply = false; say(d.text); } break;
     case "image": addImage(d); break;
     case "approval": showApproval(d); break;
     case "approval_done": { const el = $("#ap-" + d.id); if (el) el.remove(); break; }
@@ -85,6 +114,7 @@ const AGENT_COLOURS = { jarvis: "#ffb040", scholar: "#6fb3ff", forge: "#ff8a5c",
 
 function addMessage(m) {
   if (m.channel && m.channel !== "jarvis") return;  // the phone shows the main chat with Jarvis
+  if (early) { early.push(m); return; }
   const div = document.createElement("div");
   div.className = "msg " + m.role;
   if (m.role === "assistant") {  // which team member answered
@@ -137,24 +167,35 @@ function showApproval(p) {
   pre.textContent = Object.entries(p.preview || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
   const row = document.createElement("div"); row.className = "row";
   const ok = document.createElement("button"); ok.textContent = "Approve";
-  ok.onclick = async () => { card.remove(); try { awaitingReply = true; toast(await call("approve", p.id)); } catch (e) { toast(e.message); } };
+  const answer = async (name) => {      // the card stays if the laptop can't be reached, so it can be tried again
+    ok.disabled = no.disabled = true;
+    try { awaitingReply = name === "approve"; toast(await call(name, p.id)); card.remove(); }
+    catch (e) { awaitingReply = false; ok.disabled = no.disabled = false; toast(e.message); }
+  };
+  ok.onclick = () => answer("approve");
   const no = document.createElement("button"); no.textContent = "Cancel";
-  no.onclick = async () => { card.remove(); try { await call("reject", p.id); } catch (e) { toast(e.message); } };
+  no.onclick = () => answer("reject");
   row.append(ok, no); card.append(b, pre, row); $("#approvals").appendChild(card);
 }
 
 // hold-to-talk: recorded here, transcribed by the laptop's own speech model
-let rec = null, chunks = [];
+let rec = null, held = false;
 async function startRec() {
+  if (held || (rec && rec.state === "recording")) return;
+  held = true;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    chunks = [];
-    rec = new MediaRecorder(stream);
-    rec.ondataavailable = (e) => chunks.push(e.data);
-    rec.onstop = async () => {
+    if (!held || (rec && rec.state === "recording")) {   // let go before the microphone was ready
+      stream.getTracks().forEach((t) => t.stop());
+      if (!held) toast("Hold the button while you speak.");
+      return;
+    }
+    const mine = rec = new MediaRecorder(stream), chunks = [];
+    mine.ondataavailable = (e) => chunks.push(e.data);
+    mine.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop());
       $("#mic").classList.remove("rec");
-      const blob = new Blob(chunks, { type: rec.mimeType });
+      const blob = new Blob(chunks, { type: mine.mimeType });
       if (blob.size < 2000) return;
       const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(blob); });
       try {
@@ -163,10 +204,10 @@ async function startRec() {
         if (!r.ok) { awaitingReply = false; toast(r.error || "I didn't catch that."); }
       } catch (e) { awaitingReply = false; toast(e.message); }
     };
-    rec.start(); $("#mic").classList.add("rec");
-  } catch { toast("The microphone needs permission, and works only over the https:// address."); }
+    mine.start(); $("#mic").classList.add("rec");
+  } catch { held = false; toast("The microphone needs permission, and works only over the https:// address."); }
 }
-function stopRec() { if (rec && rec.state === "recording") rec.stop(); }
+function stopRec() { held = false; if (rec && rec.state === "recording") rec.stop(); }
 
 // ------------------------------------------------------------ today tab
 function rows(sel, items, empty) {
@@ -206,16 +247,20 @@ async function loadToday() {
 function renderTasks(list) {
   const ul = $("#tasks"); ul.innerHTML = "";
   if (!list.length) { const li = document.createElement("li"); li.textContent = "Nothing on your list."; ul.appendChild(li); return; }
-  list.forEach((t) => {
-    const li = document.createElement("li");
+  [...list].sort((a, b) => (a.status === "maybe") - (b.status === "maybe")).forEach((t) => {
+    const li = document.createElement("li"), maybe = t.status === "maybe";
     li.className = t.due_text.startsWith("overdue") || t.due_text === "today" ? "urgent" : t.due_text === "tomorrow" ? "soon" : "";
     const d = document.createElement("div");
-    const b = document.createElement("b"); b.textContent = t.title;
+    const b = document.createElement("b"); b.textContent = (maybe ? "Maybe: " : "") + t.title;
     const s = document.createElement("small"); s.textContent = (t.due ? "due " + t.due_text : "no due date") + " · " + t.kind;
     d.append(b, s);
-    const done = document.createElement("button"); done.textContent = "Done";
-    done.onclick = async () => { try { renderTasks(await call("complete_task", t.id)); } catch (e) { toast(e.message); } };
-    li.append(d, done); ul.appendChild(li);
+    const btns = document.createElement("span"), act = (label, name) => {
+      const x = document.createElement("button"); x.textContent = label; btns.append(x);
+      x.onclick = async () => { try { renderTasks(await call(name, t.id)); } catch (e) { toast(e.message); } };
+    };
+    if (maybe) { act("Yes, add it", "accept_task"); act("Not interested", "dismiss_task"); } else act("Done", "complete_task");
+    if (t.source !== "you") act("Not a task", "not_task");
+    li.append(d, btns); ul.appendChild(li);
   });
 }
 
@@ -314,17 +359,19 @@ function toast(text) {
 }
 
 async function start() {
+  clearTimeout(retry);
   try {
     const init = await call("init");
     $("#pair").classList.add("hidden"); $("#app").classList.remove("hidden"); $("#tabs").classList.remove("hidden");
-    $("#chat").innerHTML = "";
-    init.history.forEach(addMessage);
-    init.pending.forEach(showApproval);
-    state = init.state;
+    started = true; dropped = false;
+    show(init);
     listen();
     loadToday();
   } catch (e) {
-    if (e instanceof Offline) { $("#app").classList.remove("hidden"); $("#tabs").classList.remove("hidden"); setTimeout(start, 10000); }
+    if (e instanceof NotPaired) return;
+    $("#app").classList.remove("hidden"); $("#tabs").classList.remove("hidden");
+    if (!(e instanceof Offline)) toast(e.message);
+    later(10000);
   }
 }
 
@@ -356,6 +403,7 @@ window.addEventListener("load", () => {
   const mic = $("#mic");
   mic.addEventListener("pointerdown", (e) => { e.preventDefault(); startRec(); });
   mic.addEventListener("pointerup", stopRec); mic.addEventListener("pointerleave", stopRec);
+  mic.addEventListener("pointercancel", stopRec);
   $("#pair-name").value = /Android/i.test(navigator.userAgent) ? "Android phone" : "Phone";
   $("#pair-form").onsubmit = async (e) => {
     e.preventDefault(); $("#pair-err").textContent = "";
