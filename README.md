@@ -349,9 +349,15 @@ Locks and alarms are never touched.
 
 ### Instagram (your video numbers)
 
-For a Creator or Business account. Connect it to Instagram on [composio.dev](https://composio.dev), then paste that project's API key in **Connections → Instagram**. Use the developer (**Platform**) side of Composio. Give the connection only the `basic` and `manage_insights` permissions, and give the key only **Connected accounts: read** and **Tool execution: write**.
+For a Creator or Business account. Connect it to Instagram on [composio.dev](https://composio.dev), then paste that project's API key in **Connections → Instagram**. Use the developer (**Platform**) side of Composio. Give the connection the `basic` and `manage_insights` permissions (plus `content_publish` if you want to post), and give the key only **Connected accounts: read** and **Tool execution: write**.
 
-Ask "how are my videos doing?", "did anything go viral?" or "how many followers do I have?". Jarvis gives views, likes, comments and sends for your recent posts, adds a line to the briefing, checks once an hour and tells you when a video takes off (in **I'm out** mode he calls your phone). Jarvis only reads: he can't post, reply or message. Your numbers pass through Composio.
+Ask "how are my videos doing?", "did anything go viral?" or "how many followers do I have?". Jarvis gives views, likes, comments and sends for your recent posts, adds a line to the briefing, checks once an hour and tells you when a video takes off (in **I'm out** mode he calls your phone). Jarvis never replies or messages, and posts only a video you approve. Your numbers pass through Composio.
+
+#### Posting your videos
+
+Say "post video 1" (or "post today's videos"). Jarvis plays it and shows a card with the caption, which you can edit. It is posted only when you press **Post it**. This needs the `instagram_business_content_publish` permission as well. Put your videos in `video/out/Day 1/` as `1 - Title.mp4`, `2 - Title.mp4` and so on, with their captions in `Captions.txt` in the same folder, each under a line like `===== 1 - TITLE =====`.
+
+"Make today's videos" hands the job to Claude Code, using a video kit in the `video/` folder. The kit isn't part of this repository, so this works only if you have your own.
 
 ### Email summaries and the morning brief
 

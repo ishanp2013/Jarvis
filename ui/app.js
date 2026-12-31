@@ -284,7 +284,7 @@ function showApproval(p) {
     let inp;
     if (READONLY.includes(k)) { inp = document.createElement("div"); inp.textContent = v; inp.style.color = "var(--text)"; }
     else {
-      inp = document.createElement(k === "body" || k === "text" ? "textarea" : "input");
+      inp = document.createElement(k === "body" || k === "text" || k === "caption" ? "textarea" : "input");
       inp.value = v ?? "";
       if (k in p.args) inputs[k] = inp;
     }
@@ -305,7 +305,7 @@ function showApproval(p) {
   const act = document.createElement("div"); act.className = "actions";
   const no = document.createElement("button"); no.textContent = "Cancel"; no.className = "ghost";
   const yes = document.createElement("button"); yes.className = "go";
-  yes.textContent = p.tool.startsWith("email") || p.tool === "discord_post" ? "Approve & send" : "Approve";
+  yes.textContent = p.tool === "instagram_post" ? "Post it" : p.tool.startsWith("email") || p.tool === "discord_post" ? "Approve & send" : "Approve";
   // The card normally goes when "approval_done" arrives. If it's still here after the reply, its request has gone (or still waits).
   const answer = async (send) => {
     const label = yes.textContent;

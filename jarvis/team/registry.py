@@ -61,7 +61,7 @@ for _agent, _names in {
     "herald": ["email_unread", "email_search", "email_read", "email_compose", "email_reply", "calendar_add",
                "discord_channels", "discord_read", "discord_post", "discord_open_chat", "whatsapp_send", "whatsapp_prepare", "whatsapp_chats", "whatsapp_read_chat",
                "slack_channels", "slack_read", "slack_post", "telegram_messages", "telegram_send",
-               "github_create_issue", "notion_add", "instagram_stats"],
+               "github_create_issue", "notion_add", "instagram_stats", "instagram_post"],
     "operator": ["open_app", "switch_to_app", "close_app", "arrange_windows", "find_files", "press_button",
                  "press_risky_button", "open_website", "open_youtube", "running_apps", "system_info", "media_control",
                  "spotify_play", "play_youtube", "games_installed", "launch_game", "look_at_screen", "clipboard_read",

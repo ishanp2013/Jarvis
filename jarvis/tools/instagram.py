@@ -1,5 +1,5 @@
 """Instagram numbers, read through Composio (the account is connected on composio.dev; the key is in Settings).
-Only reads: nothing here can post, reply, message or delete."""
+Only reads: nothing here can post, reply, message or delete (posting a video you approved is in videos.py)."""
 import datetime as dt
 import json
 import logging
@@ -42,7 +42,8 @@ def _call(method, path, **kw):
 
 
 def _account():
-    rows = _call("GET", "/connected_accounts", params={"toolkit_slugs": "instagram", "statuses": "ACTIVE", "limit": 5}).get("items") or []
+    rows = _call("GET", "/connected_accounts", params={"toolkit_slugs": "instagram", "statuses": "ACTIVE", "limit": 5,
+                                                      "order_by": "created_at", "order_direction": "desc"}).get("items") or []
     if not rows:
         raise RuntimeError("Composio has no Instagram account connected. Connect it on composio.dev, with this key's project.")
     return rows[0]

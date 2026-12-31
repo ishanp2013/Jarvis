@@ -109,15 +109,16 @@ def _command(model):
             "--setting-sources", "project"]
 
 
-def run(folder, brief, model, allow, ask, should_stop=lambda: False, command=None):
+def run(folder, brief, model, allow, ask, should_stop=lambda: False, command=None, guide=None, auto=None, minutes=0, env_extra=None):
     """allow(sentence) -> bool; ask(question, [choices]) -> the answer or ''. Returns (ok, what to tell the user)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_")) and k != "CLAUDECODE"}
+    env.update(env_extra or {})
     p = subprocess.Popen(command or _command(model), cwd=str(folder), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", creationflags=builder.NO_WINDOW)
     done, waiting = threading.Event(), threading.Event()
 
     def watch():
-        left = int(settings.get("builder_timeout_min") or 20) * 60
+        left = (minutes or int(settings.get("builder_timeout_min") or 20)) * 60
         while not done.wait(0.5):
             left -= 0 if waiting.is_set() else 0.5          # time spent waiting for your answer doesn't count
             if should_stop() or left <= 0:
@@ -130,7 +131,7 @@ def run(folder, brief, model, allow, ask, should_stop=lambda: False, command=Non
 
     threading.Thread(target=watch, daemon=True).start()
     try:
-        send({"type": "user", "message": {"role": "user", "content": GUIDE + brief}})
+        send({"type": "user", "message": {"role": "user", "content": (GUIDE if guide is None else guide) + brief}})
         for line in p.stdout:
             try:
                 d = json.loads(line)
@@ -148,7 +149,7 @@ def run(folder, brief, model, allow, ask, should_stop=lambda: False, command=Non
                     answers = {q["question"]: ask(q["question"], [o.get("label", "") for o in q.get("options") or []])
                                or "You choose." for q in args.get("questions") or []}
                     res = {"behavior": "allow", "updatedInput": {**args, "answers": answers}}
-                elif allow(describe(req.get("tool_name"), args)):
+                elif (auto and auto(req.get("tool_name"), args)) or allow(describe(req.get("tool_name"), args)):
                     res = {"behavior": "allow", "updatedInput": args}
                 else:
                     res = {"behavior": "deny", "message": "The user said no. Carry on without it if you can."}
@@ -255,6 +256,9 @@ class Sites:
         return answer
 
     def build(self, job, should_stop):
+        if job.get("videos"):
+            from .. import videos
+            return videos.make(job, should_stop, self.brain._computer_confirm, lambda q, choices: self.ask(q, choices, should_stop))
         folder = new_folder(job["request"])
         ok, said = run(folder, job["request"], job.get("model") or "sonnet",
                        allow=lambda what: self.brain._computer_confirm(f"Claude Code wants to {what}"),

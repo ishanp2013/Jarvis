@@ -10,6 +10,7 @@
 import datetime as dt
 import json
 import logging
+import os
 import re
 import subprocess
 import threading
@@ -19,7 +20,7 @@ import uuid
 
 import httpx
 
-from . import ai, background, computer, extras, eyes, focus, fresh, learn, personality, phonelink, presence, preview, providers, team
+from . import ai, background, computer, extras, eyes, focus, fresh, learn, personality, phonelink, presence, preview, providers, team, videos
 from .agent import maildigest
 from .config import get_secret, settings
 from .tools import (builder, claudecode, codefiles, discord, files, games, github, google, home, instagram, layout, microsoft, net, notion, outlook_classic, routines,
@@ -169,6 +170,12 @@ def t_media(action):
       {"what": ("string", "song|liked|any"), "song": ("string", "song name, optionally 'by artist', when what=song")}, ["what"])
 def t_spotify(what, song=""):
     return spotify.play(what if what in ("liked", "any") else "song", song)
+
+
+@tool("instagram_post", "Post one of the ready videos to Instagram", {"day": ("string", "day folder"), "number": ("integer", "video number"),
+      "caption": ("string", "caption")}, ["day", "number", "caption"], approval="button")
+def t_post_video(day, number, caption):
+    return {"status": videos.post(day, number, caption, lambda said: _BRAIN[0].announce(said, agent="herald"))}
 
 
 @tool("instagram_stats", "The user's own Instagram numbers: views, likes, comments, sends, followers, what went viral. Read only.",
@@ -374,7 +381,7 @@ def t_computer_confirm(what, token):
     return "Okay, carrying on."
 
 
-HIDDEN_TOOLS = {"computer_confirm", "away_on"}
+HIDDEN_TOOLS = {"computer_confirm", "away_on", "instagram_post"}     # raised by code, never picked by a model
 
 
 @tool("away_on", "Internal: ring the user's phone while they're out.", {}, [], approval="voice")
@@ -1044,7 +1051,7 @@ class Brain:
                  "telegram_send": "Send Telegram message", "power_laptop": "Restart or shut down the laptop",
                  "delete_file": "Delete (to the Recycle Bin)", "run_command": "Run a system command",
                  "move_file": "Move", "copy_file": "Copy", "rename_file": "Rename",
-                 "away_on": "Call your phone while you're out", "builder_request": "Change my own code", "builder_apply": "Apply this change to Jarvis",
+                 "away_on": "Call your phone while you're out", "instagram_post": "Post to Instagram", "builder_request": "Change my own code", "builder_apply": "Apply this change to Jarvis",
                  "vacuum_start": "Start the robot vacuum", "computer_confirm": "Carry on with this step"}.get(name, name.replace("_", " ").capitalize())
         if name == "delete_file":
             try:
@@ -1489,6 +1496,9 @@ class Brain:
             except Exception as e:           # no mail connected, or it can't be reached: the rest still stands
                 log.info("briefing without mail: %s", str(e)[:200])
             return said
+        if (said := self._video_command(t)) is not None:
+            self._qowner = "herald"
+            return said
         if maildigest.asked(t) and not self._private_cloud():       # else the plain list below keeps mail on this PC
             self._private, self._qowner = True, "herald"
             self.emit("activity", {"text": "Reading your emails", "agent": "herald"})
@@ -1514,6 +1524,51 @@ class Brain:
         if not self._in_routine and (name := routines.match(t)):
             return self._run_routine(name)
         return None
+
+    def _video_command(self, t):
+        """"Make today's videos", "which videos are ready", "post video 2". Posting only raises the card."""
+        t = re.sub(r"^(?:(?:hey|ok|okay) )?(?:jarvis,? )?(?:(?:can|could) you )?(?:please )?", "", t)
+        making = re.match(r"^(?:make|create|record|film)(?: me)? (?:(?:today'?s|the|my|three|3|some|new)(?: (?:next|new))? )+videos?"
+                          r"(?: for (?:today|tomorrow|instagram|insta))?$", t)
+        listing = re.match(r"^(?:which|what|show(?: me)?|list)(?: are)?(?: (?:my|the))? videos? (?:are )?(?:ready|waiting|left)(?: to (?:be )?post(?:ed)?)?$", t)
+        posting = re.match(r"^(?:post|upload|publish) (?:(?:my|the|today'?s) )?(?:(all|first|second|third|next) )?(?:(?:of )?(?:my|the) )?"
+                           r"(?:videos?|reels?|one)(?: (?:number )?(\d|one|two|three))?(?: (?:to|on) (?:instagram|insta))?$", t)
+        if not (making or listing or posting) or not (videos.ready() or videos.days()):
+            return None
+        if making:
+            if not videos.ready():
+                return "Making videos needs a video kit in the video folder, and there isn't one here."
+            if not self.jobs:
+                return "Videos are made from the main assistant."
+            if problem := claudecode.not_ready():
+                return problem
+            if any(j.get("videos") for j in self.jobs.active("build")):
+                return "I'm already making them."
+            self.jobs.submit("build", "Today's videos", t, videos=True)
+            return ("Claude Code is making them now. It can take half an hour or more, and uses your Claude limit. "
+                    "I'll ask before anything unusual, and nothing gets posted without your approval.")
+        rows = videos.waiting()
+        if listing:
+            if not rows:
+                return "There are no videos waiting to be posted."
+            return f"{rows[0]['day']}: " + " ".join(f"Video {v['n']}, {v['title']}." for v in rows) + " Say post video and its number."
+        if not instagram.connected():
+            return "Connect Instagram under Connections first."
+        which, num = posting[1], posting[2]
+        num = {"first": 1, "second": 2, "third": 3}.get(which) or {"one": 1, "two": 2, "three": 3}.get(num) or (int(num) if num else None)
+        every = which == "all" or not num and bool(re.search(r"videos|reels", t))
+        picked = rows if every else [v for v in rows if v["n"] == num] if num else rows[:1]
+        if not picked:
+            return "That video isn't waiting to be posted."
+        for v in picked:
+            self._request_approval("instagram_post", {"day": v["day"], "number": v["n"], "caption": v["caption"]},
+                                   preview={"full_path": v["path"], "caption": v["caption"]})
+        try:
+            os.startfile(picked[0]["path"])          # so you can watch it before you say yes
+        except (OSError, AttributeError):
+            pass
+        return (f"Video {picked[0]['n']} is playing. " if len(picked) == 1 else "") + \
+            f"Check the card{'s' if len(picked) > 1 else ''} and press Post. Nothing goes out until you do."
 
     def _switch_model(self, mode, size):
         if mode in ("groq", "split") and not providers.ready("groq"):
