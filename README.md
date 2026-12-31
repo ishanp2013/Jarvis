@@ -52,12 +52,13 @@ The dashboard has a tab for each part of Jarvis. The names and school items in t
 15. [Focus mode (study / do not disturb)](#focus-mode-study--do-not-disturb)
 16. [Showing and teaching](#showing-and-teaching) (explaining with cards, pointing, scheduled jobs)
 17. [The cockpit](#the-cockpit) (a full-screen view that follows what he's doing)
-18. [Briefings and the Today tab](#briefings-and-the-today-tab)
-19. [More features](#more-features)
-20. [Things you can say](#things-you-can-say)
-21. [Privacy and safety](#privacy-and-safety)
-22. [Troubleshooting](#troubleshooting)
-23. [Project layout and tests](#project-layout-and-tests)
+18. [Two models, learning, and staying up to date](#two-models-learning-and-staying-up-to-date)
+19. [Briefings and the Today tab](#briefings-and-the-today-tab)
+20. [More features](#more-features)
+21. [Things you can say](#things-you-can-say)
+22. [Privacy and safety](#privacy-and-safety)
+23. [Troubleshooting](#troubleshooting)
+24. [Project layout and tests](#project-layout-and-tests)
 
 ---
 
@@ -71,6 +72,8 @@ The dashboard has a tab for each part of Jarvis. The names and school items in t
 | **Discord assistant** | Your own JARVIS bot answers friends as **your personal assistant**: it introduces itself, chats casually, says only what you allow, refuses secrets, and asks you (by voice and in the app) when it needs a decision. Friends can use `/jarvis` in any chat, even their DM with you. Friend **nicknames** let you say hard-to-pronounce Discord names. |
 | **Code files** | "Make me a racing game in HTML": Forge writes the files and saves them in *Documents\Jarvis Projects*, never overwriting and never running them. |
 | **AI** | Your choice of Claude, ChatGPT, Gemini, OpenRouter, BazaarLink and OrcaRouter (free models), Groq, Mistral, DeepSeek, Grok, or fully offline with Ollama / LM Studio. Shares a daily AI budget so free plans last, and switches to backup models when one runs out. |
+| **Two brains, learning** | An online model for heavy work and a local one for the rest, switchable by voice. Can learn about you from your chats (off until you switch it on) and keep up with the news. |
+| **Instagram and email** | Your video views, likes, comments, sends and followers, with an alert when one takes off (read only). "Summarize my emails" says what to watch out for and what to do. |
 | **Windows** | Open, close, switch and arrange apps. Find files ("the presentation I was working on yesterday"). Press buttons in apps. Media keys, lock, restart and shut down with confirmation. Routines. Screen understanding ("explain this error"). Clipboard ("translate what I copied"). |
 | **Music, video, games** | Spotify desktop app (works with a free account): a song, Liked Songs, any song. YouTube and YouTube Music. Steam and Epic games. |
 | **Accounts** | Gmail, Google Calendar, Tasks, Drive, Classroom, Outlook, Microsoft To Do, GitHub, Discord, Slack, Telegram, WhatsApp, Notion, Home Assistant, weather, web research with sources. |
@@ -343,6 +346,16 @@ While Jarvis is running, the bot answers **"who are you"** (and `/start`) by its
 2. Jarvis → **Connections → Smart home**: enter the address (for example `http://homeassistant.local:8123`) and the token.
 
 Locks and alarms are never touched.
+
+### Instagram (your video numbers)
+
+For a Creator or Business account. Connect it to Instagram on [composio.dev](https://composio.dev), then paste that project's API key in **Connections → Instagram**. Use the developer (**Platform**) side of Composio. Give the connection only the `basic` and `manage_insights` permissions, and give the key only **Connected accounts: read** and **Tool execution: write**.
+
+Ask "how are my videos doing?", "did anything go viral?" or "how many followers do I have?". Jarvis gives views, likes, comments and sends for your recent posts, adds a line to the briefing, checks once an hour and tells you when a video takes off (in **I'm out** mode he calls your phone). Jarvis only reads: he can't post, reply or message. Your numbers pass through Composio.
+
+### Email summaries and the morning brief
+
+Say "summarize my emails" and Jarvis reads the last week of your inbox and tells you what to be careful about and what to do, without asking which ones. "Give me my morning brief" (or "good morning" before noon) adds that to the usual briefing.
 
 ### No setup needed
 - **Spotify:** the Microsoft Store desktop app, signed in. Works with a free account.
@@ -672,12 +685,24 @@ It changes by itself:
 
 **Hide messages** covers the messages panel, and they're also hidden while your laptop screen is showing on your phone. In a narrow window the side panels are left out.
 
+## Two models, learning, and staying up to date
+
+All of this is off until you turn it on, in **Settings**.
+
+**Sharing the work** (Settings → AI model → *How to share the work*). In split mode, everyday requests are answered by the model on this PC, and heavy ones (slides, essays, research, long questions, note-taking) go to [Groq](https://console.groq.com), which needs its free key. Requests about your messages, email, calendar or screen stay on this PC. When Groq reaches its limit, everything runs on this PC until it resets.
+
+You can switch by voice, in your own words: "switch to the qwen 9 billion local model", "switch to online AI groq", "go back to split mode". Choosing Groq sends it everything, subject to private mode.
+
+**Learning about you** (Settings → Memory and privacy). Jarvis takes short notes from what *you* say to him, never from other people's messages, and uses them later: if you said you have class at a time, a drafted reply can say so. If it's unclear whether a plan repeats, he asks. Notes start with "Noticed:" and you can edit or forget each one. In split mode Groq takes the notes, so it sees what you said; tick *Take those notes on this PC only* to stop that. Small models miss things and get some wrong, so look through the list now and then.
+
+**Staying up to date.** *Search the web before answering* makes Jarvis search first when a question needs recent facts. *Catch up on the news once a day* saves headlines on your topics; say "what's new today". The search words and topics go to public search sites.
+
 ## Briefings and the Today tab
 
 - **When you come back:** after 30+ minutes without keyboard or mouse, and when the laptop starts, Jarvis gives a short spoken briefing. It covers new messages and emails, new assignments, files it prepared, what's due, replies needed, approvals waiting, and today's calendar.
-- **On demand:** say "what did I miss?", "brief me" or "what's happening today?".
+- **On demand:** say "what did I miss?" or "what's happening today?". "Brief me", "morning brief" and "good morning" (before noon) add your email summary.
 - **When it stays quiet:** if nothing is new, in game mode, or between 22:00 and 07:00.
-- **No AI used:** briefings are made locally from templates, and nothing leaves the laptop.
+- **No AI for the usual briefing:** it is made locally from templates, and nothing leaves the laptop. Asking for your *morning brief* also summarizes your email with your AI model (on this PC in split mode; in private mode, never online).
 - **Today tab:** the first tab on the dashboard and the phone app. It shows the same information visually, plus devices, quick controls and recent activity.
 
 ---

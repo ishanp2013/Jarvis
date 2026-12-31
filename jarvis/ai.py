@@ -108,11 +108,45 @@ def is_down(provider_name):
         return _read()["down"].get(provider_name, 0) > time.time()
 
 
-def order():
+def order(heavy=False):
     """Providers to try for the next request: the chain minus the resting ones (the main one if all rest)."""
-    chain = providers.chain()
+    chain = providers.chain(True) if heavy else providers.chain()
     up = [n for n in chain if not is_down(n)]
-    return up or chain[:1] or [settings.get("llm_provider")]
+    return up or chain[:1] or [providers.main()]
+
+
+# In split mode these are worth sending to Groq. Anything about messages or your own things stays on this PC.
+HEAVY = re.compile(r"\b(?:presentations?|slides?|essays?|reports?|documents?|research|explain|plan|summari[sz]e|write|code|program|compare|analy[sz]e|"
+                   r"homework|assignment|study|revise|quiz|translate|news|latest|why)\b", re.I)
+PRIVATE_TALK = re.compile(r"\b(?:reply|message[sd]?|text|tell|send|whatsapp|discord|slack|telegram|e-?mails?|mail|inbox|classroom|teacher|calendar|my tasks?|screen)\b", re.I)
+
+
+def is_heavy(text):
+    return not PRIVATE_TALK.search(text) and bool(HEAVY.search(text) or len(text.split()) > 40)
+
+
+_LOCAL = r"(?:local|offline|qwen|quinn|gwen|kwen|on[- ]?device)"
+_GROQ = r"(?:groq|grok|grock|online|cloud)"
+_SPLIT = r"(?:split|automatic|auto|smart|mixed|both)"
+_VERB = r"(?:switch|change|swap|move|go|use|put|run|get back|go back)"
+
+
+def switch_asked(text):
+    """("local" | "groq" | "split", size in billions or "") when the words ask to change which model answers, else None.
+    Any wording: a verb and the name, or "... model / AI / mode"."""
+    t = re.sub(r"[^a-z0-9. -]", " ", text.lower())
+    t = re.sub(r"\bnine\b", "9", re.sub(r"\bseven\b", "7", re.sub(r"\bthree\b", "3", " ".join(t.split()))))
+    size = re.search(r"\b(\d+) ?(?:b|bn|billion)\b", t)
+    if re.match(r"^(?:how|what|why|who|which|is|are|does|do|did|can i|should)\b", t) or len(t.split()) > 18 or not re.search(rf"\b{_VERB}\b", t):
+        return None
+    noun = r"(?:ai|model|brain|mode|llm)"
+    named = r"(?:qwen|quinn|gwen|kwen|groq|grock)"
+    for mode, words in (("split", _SPLIT), ("local", _LOCAL), ("groq", _GROQ)):
+        if re.search(rf"\b{words}\b(?:[ .-]+[\w.]+){{0,4}}? {noun}\b|\b{noun} (?:to |the )?{words}\b", t) \
+                or re.search(rf"\b{_VERB}(?: back| over| me| yourself)*(?: to| on(?:to)?)?(?: the| your)? (?:{_GROQ if mode == 'groq' else words})\b(?!\.\w)", t) \
+                and re.search(rf"\b(?:{named}|{noun})\b", t):
+            return mode, size[1] if size and mode == "local" else ""
+    return None
 
 
 def active():
@@ -151,11 +185,11 @@ def rest(provider_name, kind):
         mark_exhausted(provider_name, REST[kind], kind)
 
 
-def _candidates():
+def _candidates(heavy=False):
     """Models for background requests, best first. In private mode a model on this PC is never replaced by an online one:
     these requests can hold your messages or your screen."""
-    names = [n for n in order() if n]
-    main = settings.get("llm_provider")
+    names = [n for n in (order(True) if heavy else order()) if n]
+    main = providers.main()
     if settings.get("private_mode") and not _online(main):
         names = [n for n in names if not _online(n)] or [main]
     return names
@@ -176,9 +210,9 @@ def _share_left(n=1, agent=None):
 
 def agent_may_use(n=1, agent=None):
     """Whether the background agent may make n more requests today, also within that team member's own share."""
-    if not providers.chain():
+    if not (providers.chain(True) if agent == "forge" and providers.mode() else providers.chain()):
         return False
-    names = _candidates()
+    names = (_candidates(True) if agent == "forge" and providers.mode() else _candidates())
     if any(not _online(x) for x in names):
         return True      # a model on this PC has no daily limit
     return any(not is_down(x) for x in names) and _share_left(n, agent)
@@ -192,7 +226,7 @@ def why_waiting(agent=None):
         return "Today's AI budget for the agent is used up; the rest waits until it resets."
     if agent and not _share_left(agent=agent):
         return f"{agent.capitalize()}'s share of today's AI budget is used up; the rest waits until it resets."
-    names = _candidates()
+    names = (_candidates(True) if agent == "forge" and providers.mode() else _candidates())
     with _lock:
         why = {_read()["why"].get(n) for n in names if n}
     if why == {"network"}:
@@ -208,11 +242,15 @@ def complete(system, prompt, kind="agent", max_tokens=6000, agent=None, image=No
     share is used up, or RuntimeError with a readable message on any other failure. `agent` is the team
     member asking (scholar, forge...), for the per-agent count. `image`: PNG bytes to look at. `schema`: the JSON shape
     a local model is held to (the others get it from the prompt)."""
-    if not providers.chain():
+    heavy = agent == "forge" or kind == "learn" and not settings.get("learn_local")
+    heavy = heavy and bool(providers.mode())
+    if not (providers.chain(True) if heavy else providers.chain()):
         raise RuntimeError("No AI model is set up. Add one in Settings.")
     if kind == "agent" and not agent_may_use(agent=agent):
         raise OutOfBudget(why_waiting(agent))
-    names = _candidates()
+    names = _candidates(True) if heavy else _candidates()
+    if kind == "learn" and settings.get("learn_local") and providers.mode():
+        names = ["ollama"]
     last, why = None, None
     for n in names:
         with providers.use(n):

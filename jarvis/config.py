@@ -20,7 +20,7 @@ log = logging.getLogger("config")
 SECRET_KEYS = ("gemini_api_key", "anthropic_api_key", "openai_api_key", "openrouter_api_key", "bazaarlink_api_key", "orcarouter_api_key", "groq_api_key",
                "mistral_api_key", "deepseek_api_key", "xai_api_key", "custom_api_key",
                "elevenlabs_api_key", "fish_api_key", "discord_bot_token", "google_client_secret", "github_token",
-               "notion_token", "slack_bot_token", "telegram_bot_token", "home_token", "google_places_key", "ecovacs_password")
+               "notion_token", "slack_bot_token", "telegram_bot_token", "home_token", "google_places_key", "ecovacs_password", "composio_api_key")
 
 DEFAULTS = {
     "assistant_name": "Jarvis",
@@ -84,13 +84,20 @@ DEFAULTS = {
     "bazaarlink_model": "auto:free",
     "orcarouter_model": "orcarouter/free",
     "llm_backups": None,             # [{"id", "provider", "model"}] in order; None = not set yet (reads old llm_backup_1..3)
-    "groq_model": "llama-3.3-70b-versatile",
+    "groq_model": "openai/gpt-oss-120b",
     "mistral_model": "mistral-small-latest",
     "deepseek_model": "deepseek-chat",
     "xai_model": "grok-4",
     "custom_model": "",
     "custom_url": "http://127.0.0.1:1234/v1",
     "ollama_model": "qwen2.5:3b",
+    "ai_mode": "",                   # "" = the provider above and its backups; "split" = local, with Groq for heavy tasks; "local"; "groq"
+    "learn_from_chat": False,        # keep notes about you from what you say to Jarvis
+    "learn_local": False,            # take those notes with the local model only, even in split mode
+    "search_first": False,           # search the web before answering anything that needs up-to-date facts
+    "instagram_alerts": True,        # tell you (and call, if you are out) when a video takes off
+    "catchup_enabled": False,        # once a day, collect headlines on your topics
+    "catchup_topics": "AI and technology, world, sports, video games",
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_think": False,           # let thinking models (Qwen3.5...) reason before answering: smarter but much slower
     "history_turns": 8,

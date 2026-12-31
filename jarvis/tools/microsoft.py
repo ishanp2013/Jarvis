@@ -141,6 +141,11 @@ def unread(limit=10):
     return [_mail_row(m) for m in _req("GET", q).get("value", [])]
 
 
+def recent(limit=20):
+    q = f"/me/mailFolders/inbox/messages?$top={limit}&$select={_MAIL_FIELDS}&$orderby=receivedDateTime desc"
+    return [_mail_row(m) for m in _req("GET", q).get("value", [])]
+
+
 def search_mail(query, limit=10):
     safe = quote(query.replace('"', "").replace("\\", ""), safe="")
     return [_mail_row(m) for m in _req("GET", f'/me/messages?$search="{safe}"&$top={limit}&$select={_MAIL_FIELDS}').get("value", [])]

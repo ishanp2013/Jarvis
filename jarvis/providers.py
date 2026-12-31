@@ -79,7 +79,21 @@ def resolve(slot):
 
 def name():
     """The slot this request is using: a backup while one is standing in, otherwise the main choice."""
-    return getattr(_local, "name", None) or settings.get("llm_provider")
+    return getattr(_local, "name", None) or main()
+
+
+def mode():
+    """How models are picked: "" (the provider in Settings and its backups), "split", "local" or "groq"."""
+    m = settings.get("ai_mode")
+    return m if m in ("split", "local", "groq") else ""
+
+
+def main():
+    """The model that answers when nothing else is said."""
+    m = mode()
+    if not m:
+        return settings.get("llm_provider")
+    return "groq" if m == "groq" and ready("groq") else "ollama"
 
 
 @contextlib.contextmanager
@@ -118,9 +132,13 @@ def key(p):
     return get_secret(p["key"]) if p and "key" in p else ""
 
 
-def chain():
+def chain(heavy=False):
     """The main provider, then the backups, in order: only ones that are set up. A backup that is exactly the
-    same as one before it (same service, key and model) is skipped."""
+    same as one before it (same service, key and model) is skipped. With a mode set, it is Groq and then this PC
+    (split: only for heavy tasks; everything else stays on this PC)."""
+    if m := mode():
+        slots = ["groq", "ollama"] if m == "groq" or m == "split" and heavy else ["ollama"]
+        return [s for s in slots if ready(s)]
     out, seen = [], set()
     for slot in [settings.get("llm_provider")] + [f"backup:{b['id']}" for b in backups()]:
         p = resolve(slot)

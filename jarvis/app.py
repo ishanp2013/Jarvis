@@ -14,7 +14,7 @@ import subprocess
 import psutil
 import webview
 
-from . import ai, autostart, botintro, config, personality, phonelink, power, preview, providers, speech, storage, team
+from . import ai, autostart, botintro, config, fresh, personality, phonelink, power, preview, providers, speech, storage, team
 from . import brain as brain_module
 from .agent.core import Agent
 from .agent.worker import Worker
@@ -25,7 +25,7 @@ from .focus import Focus, clean_list, domain_of
 from . import hotkey
 from .listener import Listener
 from .storage import Store, setup_logging
-from .tools import (discord, gamemode, games, github, google, home, microsoft, notion, outlook_classic, phone, routines, slack,
+from .tools import (discord, gamemode, games, github, google, home, instagram, microsoft, notion, outlook_classic, phone, routines, slack,
                     telegram, vacuum, whatsapp)
 from .tools import windows as win
 
@@ -173,8 +173,11 @@ class Jarvis:
             if time.time() - cache[0] > 300:
                 self._cal_cache = cache = (time.time(), cal().events(2))
             return cache[1]
-        return brief.compose(self.store, self.agent, self.worker, since=since, pending=len(self.brain.pending),
-                             calendar=events)
+        b = brief.compose(self.store, self.agent, self.worker, since=since, pending=len(self.brain.pending),
+                          calendar=events)
+        if line := instagram.brief_line():
+            b["spoken"] = f"{b['spoken']} {line}"
+        return b
 
     def give_briefing(self, reason="asked", speak=True):
         b = self.briefing()
@@ -419,6 +422,8 @@ class Jarvis:
         self.phone = phonelink.start(self)      # calls from the Jarvis app, if a phone is paired
         self.agent.start()
         self.worker.start()
+        instagram.watch(lambda text: self.notify(text, important=True))
+        fresh.watch(lambda n: self.store.log("agent", f"Caught up on {n} headlines", "scout"))
         threading.Thread(target=self._watch_presence, daemon=True, name="presence").start()
         threading.Thread(target=self._monitor, daemon=True).start()
 
@@ -1201,8 +1206,8 @@ class Api:
     def ai_status(self):
         """The AI models in order (main, then backups): labels, which are resting after a limit, which need a key."""
         u = ai.usage()
-        slots = [settings.get("llm_provider")] + [f"backup:{b['id']}" for b in providers.backups()]
-        chain = providers.chain()
+        chain = providers.chain(heavy=True)      # with a mode set, this shows where the heavy work goes
+        slots = chain if providers.mode() else [settings.get("llm_provider")] + [f"backup:{b['id']}" for b in providers.backups()]
         return {"chain": [{"slot": s, "label": providers.label(s), "resting": u["resting"].get(s, 0)} for s in chain],
                 "active": u["active"], "active_label": providers.label(u["active"]),
                 "backups": [{**b, "label": providers.label(f"backup:{b['id']}"),
@@ -1434,6 +1439,10 @@ class Api:
 
     def forget(self, mem_id):
         self._j.store.forget(int(mem_id))
+        return self._j.store.memories()
+
+    def edit_memory(self, mem_id, text):
+        self._j.store.edit_memory(int(mem_id), str(text))
         return self._j.store.memories()
 
     def activity(self):

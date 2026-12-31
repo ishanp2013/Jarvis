@@ -289,6 +289,18 @@
       <button class="small" id="test-voice">Test voice</button>
 
       <h3>AI model</h3>
+      <label>How to share the work
+        <select data-set="ai_mode">
+          <option value="">Use the provider below (and its backups)</option>
+          <option value="split">Split: heavy tasks on Groq, the rest on this PC</option>
+          <option value="local">Everything on this PC (Ollama)</option>
+          <option value="groq">Everything on Groq, then this PC at its limit</option>
+        </select>
+      </label>
+      <p class="muted">You can also say it: "switch to the qwen 9 billion local model", "switch to online AI groq", "go back to split mode". Groq needs its key, under Provider → Groq.</p>
+      <label class="check"><input type="checkbox" data-set="search_first"> Search the web before answering anything that needs up-to-date facts</label>
+      <label class="check"><input type="checkbox" data-set="catchup_enabled"> Catch up on the news once a day</label>
+      <label>Topics <input data-set="catchup_topics"></label>
       <label>Provider
         <select data-set="llm_provider">
           <option value="gemini">Google Gemini (free tier available)</option>
@@ -419,11 +431,20 @@
       <ul id="routines"></ul>
 
       <h3>Memory and privacy</h3>
+      <label class="check"><input type="checkbox" data-set="learn_from_chat"> Learn about me from what I say to Jarvis (never from other people's messages)</label>
+      <label class="check"><input type="checkbox" data-set="learn_local"> Take those notes on this PC only, not with Groq</label>
+      <p class="muted">What Jarvis knows about you. Anything he noticed starts with "Noticed:".</p>
       <ul id="memories"></ul>
       <button class="small danger" id="clear-history">Clear conversation history</button>
     </div>
 
     <div class="panel tab grow hidden scroll" id="tab-connect">
+      <div class="card">
+        <h3>Instagram: your video numbers</h3>
+        <p class="muted">Connect your Creator or Business account to Instagram on composio.dev, then paste that project's API key here. Jarvis only reads: views, likes, comments, sends and followers. Ask "how are my videos doing?"</p>
+        <label>Composio API key <span class="secret-row"><input type="password" data-secret="composio_api_key" placeholder="paste key, then Save"><button class="small" data-save-secret="composio_api_key">Save</button></span></label>
+        <label class="check"><input type="checkbox" data-set="instagram_alerts"> Tell me when a video takes off (and call my phone if I'm out)</label>
+      </div>
       <div class="card">
         <h3>Microsoft: Outlook.com mail, Calendar and To Do</h3>
         <p class="muted">Official Microsoft sign-in (Microsoft Graph). You need a free app registration first; see SETUP.md.</p>

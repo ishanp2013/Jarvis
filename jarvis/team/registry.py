@@ -24,7 +24,7 @@ AGENTS = {
         "never say you can't; just do it, then tell the user the folder name and that an .html file opens with a double-click. " + _COMMON,
         "#ff8a5c", "hammer", (READ, FILES), 15),
     "herald": Specialist(
-        "herald", "Herald", "Messages: email, WhatsApp (sends, the chat list, and reading a whole chat), Discord, Slack, Telegram, calendar events and reply drafts.",
+        "herald", "Herald", "Messages: email, WhatsApp (sends, the chat list, and reading a whole chat), Discord, Slack, Telegram, calendar events and reply drafts; your Instagram video numbers.",
         "You are Herald, Jarvis's messenger. Send only what the user asked for in their own words; anything else becomes "
         "an approval card. Never invent addresses. " + _COMMON, "#c58cff", "envelope", (READ, SEND), 3, personal=True),
     "operator": Specialist(
@@ -61,7 +61,7 @@ for _agent, _names in {
     "herald": ["email_unread", "email_search", "email_read", "email_compose", "email_reply", "calendar_add",
                "discord_channels", "discord_read", "discord_post", "discord_open_chat", "whatsapp_send", "whatsapp_prepare", "whatsapp_chats", "whatsapp_read_chat",
                "slack_channels", "slack_read", "slack_post", "telegram_messages", "telegram_send",
-               "github_create_issue", "notion_add"],
+               "github_create_issue", "notion_add", "instagram_stats"],
     "operator": ["open_app", "switch_to_app", "close_app", "arrange_windows", "find_files", "press_button",
                  "press_risky_button", "open_website", "open_youtube", "running_apps", "system_info", "media_control",
                  "spotify_play", "play_youtube", "games_installed", "launch_game", "look_at_screen", "clipboard_read",

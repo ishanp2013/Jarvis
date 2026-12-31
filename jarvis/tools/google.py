@@ -7,6 +7,7 @@ address (the "loopback" flow Google documents for desktop apps). Needs your own 
 Exposes the same functions as microsoft.py (unread, search_mail, read_mail, send_mail, reply_mail,
 events, create_event, tasks, add_task), so every email/calendar/task command works with Gmail too."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import email.utils
 import hashlib
@@ -215,12 +216,17 @@ def _mail_row(m):
 
 def _list(q, limit):
     ids = _req("GET", f"{GMAIL}/messages", params={"q": q, "maxResults": limit}).get("messages", [])
-    return [_mail_row(_req("GET", f"{GMAIL}/messages/{i['id']}", params={"format": "metadata",
-            "metadataHeaders": ["From", "Subject", "Date"]})) for i in ids]
+    with ThreadPoolExecutor(8) as pool:       # one request per message: together, or twenty take half a minute
+        return list(pool.map(lambda i: _mail_row(_req("GET", f"{GMAIL}/messages/{i['id']}", params={"format": "metadata",
+                    "metadataHeaders": ["From", "Subject", "Date"]})), ids))
 
 
 def unread(limit=10):
     return _list("is:unread in:inbox", limit)
+
+
+def recent(limit=20):
+    return _list("in:inbox newer_than:7d", limit)
 
 
 def search_mail(query, limit=10):

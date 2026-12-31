@@ -30,6 +30,7 @@ OLD = 7        # days overdue after which a task is mentioned once more, and the
 
 class Agent:
     def __init__(self, store, notify, request_reply=None, paused=None, on_task=None):
+        triage.notes = lambda: [m["text"] for m in store.memories()]
         """notify(text, important=False); request_reply(item, text) shows a reply draft card;
         paused() -> reason string to skip a scheduled run (game mode, low battery), or None;
         on_task(task) is called for each new task (the worker prepares a draft of it)."""

@@ -100,7 +100,7 @@ export function buildDeck(scene) {
   return {
     tint,
     // p: how far through the cockpit chapter; q: through the circling chapter. Returns what Jarvis himself should do.
-    update(t, dt, p, q, from, narrow) {
+    update(t, dt, p, q, from, narrow, tall) {
       const out = { tintK: 0, follow: 0, at: cursor };
       const e = smooth(0.0, 0.13, p) * (1 - smooth(0.93, 1, p)); deck.visible = e > 0.005;
       if (deck.visible) {
@@ -129,8 +129,8 @@ export function buildDeck(scene) {
         if (d <= 0) arrow.position.lerpVectors(local(1040, 660, 0.02), start, go); else loop.getPointAt(Math.min(1, d), arrow.position);
         arrow.position.x += 0.016; arrow.position.y -= 0.024; arrow.position.z = 0.022;
         const got_k = smooth(0.62, 0.66, q) * (1 - smooth(0.72, 0.76, q)); got.position.copy(local(580, 690, 0.06)); got.scale.setScalar(lerp(0.5, 1, got_k)); fade(got, got_k * v);
-        const l = smooth(0.66, 0.78, q); lens.position.copy(local(580, 440, 0.01)).lerp(tmp.set(0.38, 0.17, 0.17), l); lens.scale.setScalar(lerp(0.9, 1.15, l)); lens.visible = l > 0.001; lens.material.opacity = smooth(0, 0.3, l) * v;
-        const n = smooth(0.74, 0.86, q); answer.position.set(lerp(0.1, -0.2, n), -0.17, lerp(0, 0.16, n)); answer.scale.setScalar(lerp(0.4, 1, n)); fade(answer, n * v);
+        const l = smooth(0.66, 0.78, q); lens.position.copy(local(580, 440, 0.01)).lerp(tall ? tmp.set(0.21, 0.31, 0.12) : tmp.set(0.38, 0.17, 0.17), l); lens.scale.setScalar(lerp(0.9, 1.15, l)); lens.visible = l > 0.001; lens.material.opacity = smooth(0, 0.3, l) * v;
+        const n = smooth(0.74, 0.86, q); answer.position.set(tall ? 0 : lerp(0.1, -0.2, n), tall ? lerp(-0.2, -0.38, n) : -0.17, lerp(0, 0.16, n)); answer.scale.setScalar(lerp(0.4, tall ? 1.4 : 1, n)); fade(answer, n * v);
         // Jarvis rides beside the pointer
         sheet.updateMatrixWorld(); cursor.copy(arrow.position); cursor.x += 0.075; cursor.y -= 0.01; cursor.z = 0.09; sheet.localToWorld(cursor);
         out.follow = smooth(0.0, 0.14, q) * (1 - smooth(0.88, 1, q));

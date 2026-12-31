@@ -82,6 +82,21 @@ def unread(limit=10):
 
 
 @_com
+def recent(limit=20):
+    rows = []
+    for account, inbox in _inboxes(_ns()):
+        items = inbox.Items
+        items.Sort("[ReceivedTime]", True)
+        for i, item in enumerate(items):
+            if i >= limit:
+                break
+            if item.Class == 43:  # MailItem
+                rows.append(_row(item, account))
+    rows.sort(key=lambda r: r["received"], reverse=True)
+    return rows[:limit]
+
+
+@_com
 def search_mail(query, limit=10):
     q = query.replace("'", "''").replace('"', "")
     dasl = f"@SQL=(\"urn:schemas:httpmail:subject\" LIKE '%{q}%' OR \"urn:schemas:httpmail:fromname\" LIKE '%{q}%' OR \"urn:schemas:httpmail:textdescription\" LIKE '%{q}%')"

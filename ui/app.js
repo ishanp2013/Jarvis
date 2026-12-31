@@ -440,15 +440,15 @@ function bindSettings() {
     });
   });
   // School senders: an explicit Save button (it also saves when you click away), with a "saved" confirmation.
-  const box = $('[data-set="agent_school_senders"]'), state = $("#senders-state");
-  if (box && state) {
+  const box = $('[data-set="agent_school_senders"]'), note = $("#senders-state");
+  if (box && note) {
     const count = () => (S.agent_school_senders || "").split(/[\n,;]/).filter((x) => x.trim()).length;
-    box.addEventListener("input", () => { state.textContent = "Unsaved changes"; });
+    box.addEventListener("input", () => { note.textContent = "Unsaved changes"; });
     $("#senders-save").addEventListener("click", async () => {
       S = await api.save_settings({ agent_school_senders: box.value.trim() });
-      state.textContent = `Saved ✓ (${count()} entries)`;
+      note.textContent = `Saved ✓ (${count()} entries)`;
     });
-    box.addEventListener("change", () => { state.textContent = "Saved ✓"; });
+    box.addEventListener("change", () => { note.textContent = "Saved ✓"; });
   }
   $$("[data-save-secret]").forEach((b) => b.addEventListener("click", async () => {
     const name = b.dataset.saveSecret, inp = $(`[data-secret="${name}"]`);
@@ -639,12 +639,19 @@ function renderDiscordChannels(all, chosen, connected) {
 
 function renderMemories(list) {
   const ul = $("#memories"); ul.innerHTML = "";
-  if (!list.length) { ul.innerHTML = "<li class='muted'>Nothing remembered yet. Say “remember that…”.</li>"; return; }
+  if (!list.length) { ul.innerHTML = "<li class='muted'>Nothing yet. Say “remember that…”, or turn on learning above.</li>"; return; }
   list.forEach((m) => {
     const li = document.createElement("li"); li.textContent = m.text;
     const b = document.createElement("button"); b.className = "small ghost"; b.textContent = "Forget";
     b.onclick = async () => renderMemories(await api.forget(m.id));
-    li.appendChild(b); ul.appendChild(li);
+    const e = document.createElement("button"); e.className = "small ghost"; e.textContent = "Edit";
+    e.onclick = () => {
+      const box = document.createElement("input"); box.value = m.text;
+      li.textContent = ""; li.appendChild(box); box.focus();
+      box.onkeydown = (k) => { if (k.key === "Enter") box.blur(); };
+      box.onblur = async () => renderMemories(await api.edit_memory(m.id, box.value));
+    };
+    li.appendChild(e); li.appendChild(b); ul.appendChild(li);
   });
 }
 
