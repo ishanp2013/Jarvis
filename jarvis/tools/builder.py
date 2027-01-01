@@ -45,7 +45,7 @@ GUIDE = ("You are improving Jarvis, a Python/JavaScript personal assistant (this
 _VERB = r"(?:add|make|change|give|put|redesign|restyle|update|create|remove|improve)"
 _UI = r"(?:u\.? ?i\.?|user interface|interface|dashboard)"
 ASK_RE = re.compile(
-    rf"^(?:(?:can|could|will) you |please |hey |jarvis,? )*(?:"
+    rf"^(?:(?:can|could|will) you |please |hey |jarvis,? |ok(?:ay)?,? |i (?:want|need|would like)(?: you)? to |i'd like(?: you)? to |i wanna )*(?:"
     rf"(?:tell|ask) (?:claude(?: code)?|codex) to (?P<told>.+)"
     rf"|(?P<plain>{_VERB}\b.*?(?:\b(?:to|on|in|of|for) (?:the |your |my |jarvis'?s? )?(?:{_UI}|jarvis(?: app)?)\b.*"
     rf"|\b(?:the |your |jarvis'?s? ){_UI}\b.*"
@@ -212,7 +212,9 @@ def _run(cmd, folder, seconds, **kw):
 
 def run_tests(folder):
     """The set of failing tests, or None if the tests could not run at all."""
-    r = _run([_python(), "-W", "ignore", "-m", "unittest", "discover", "-s", "tests"], folder, 900)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as data:     # never your real settings, tasks or builds
+        r = _run([_python(), "-W", "ignore", "-m", "unittest", "discover", "-s", "tests"], folder, 900,
+                 env={**os.environ, "LOCALAPPDATA": data}, stdin=subprocess.DEVNULL)
     out = r.stderr or ""
     if not re.search(r"^Ran \d+ test", out, re.M):
         return None

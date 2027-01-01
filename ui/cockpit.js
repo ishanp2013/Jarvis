@@ -13,7 +13,7 @@
   const SENDS = /mail|discord|whatsapp|telegram|send|message|post|call|share/i;
   const q = (s, el = root) => el.querySelector(s);
   let root = null, open = false, mode = "", heard = "", said = "", heardAt = 0, game = "", gameSince = 0, timers = [], homeSlots = [], cardSince = 0;
-  const D = { tasks: [], today: null, jobs: [], bg: [], focus: {}, pending: [] };
+  const D = { tasks: [], today: null, jobs: [], bg: [], focus: {}, pending: [], doing: [] };
   let hidden = false;
   try { hidden = localStorage.getItem("cockpit_hide") === "1"; } catch (e) { /* no storage */ }
 
@@ -107,12 +107,11 @@
     const covered = hidden || (D.today && D.today.status.sharing);
     R.appendChild(panel("Messages", covered ? [] : msgs.slice(0, 3),
       covered ? (hidden ? "Hidden." : "Hidden while your screen is on your phone.") : "Nothing needs you."));
-    const now = [];
-    const j = running(), b = busyBg();
-    if (j) now.push([j.title, j.step, "now"]);
-    if (b) now.push([b.title, "running", "now"]);
-    D.jobs.filter((x) => x.state === "queued").slice(0, 2).forEach((x) => now.push([x.title, "queued"]));
-    R.appendChild(panel("Doing now", now.slice(0, 3), "Nothing running."));
+    const clockOf = (n) => (n >= 3600 ? Math.floor(n / 3600) + ":" + String(Math.floor(n / 60) % 60).padStart(2, "0") : Math.floor(n / 60)) + ":" + String(n % 60).padStart(2, "0");
+    const now = (D.doing || []).map((x) => [covered ? "Working" : x.title, (x.detail ? x.detail + "  " : "") + clockOf(x.seconds), "now"]);
+    const box = panel("Doing now", now, "Nothing running.");
+    box.style.cssText = "max-height:38vh;overflow-y:auto";
+    R.appendChild(box);
   }
 
   function centre() {
@@ -150,13 +149,45 @@
     });
   }
 
+  // Captions while he talks: each sentence is cut into pages of two lines, turned in time with his voice.
+  let page = "", turns = [];
+  const stopTurning = () => { turns.forEach(clearTimeout); turns = []; page = ""; };
+
+  function pages(text) {
+    const box = q(".say"), probe = box.cloneNode(false);      // same width and type, without the two-line cut
+    probe.style.cssText = `position:absolute;visibility:hidden;display:block;-webkit-line-clamp:unset;width:${box.clientWidth}px;min-height:0`;
+    box.parentNode.appendChild(probe);
+    probe.textContent = "A";
+    const most = probe.offsetHeight * 2 + 2, out = [];
+    let now = "";
+    for (const word of text.split(/\s+/).filter(Boolean)) {
+      probe.textContent = now ? now + " " + word : word;
+      if (now && probe.offsetHeight > most) { out.push(now); now = word; }
+      else now = probe.textContent;
+    }
+    probe.remove();
+    return now ? [...out, now] : out;
+  }
+
+  function caption(text, seconds) {
+    stopTurning();
+    if (!open) return;
+    const all = pages(text), total = all.reduce((n, p) => n + p.length, 0);
+    let at = 0;
+    all.forEach((p, i) => {
+      if (i === 0) page = p;
+      else turns.push(setTimeout(() => { page = p; if (mode === "speaking") q(".say").textContent = p; }, at));
+      at += seconds * 1000 * p.length / total;
+    });
+  }
+
   function words() {
     const j = running(), b = busyBg();
     let title = MODES[mode][2], line = "";
     if (mode === "idle") line = callHim() || (micOn ? "Press Talk" : "The microphone is off. Type below.");
     else if (mode === "listening") line = "Go ahead...";
     else if (mode === "thinking") line = heard ? `"${heard}"` : "";
-    else if (mode === "speaking") line = said;
+    else if (mode === "speaking") line = page || said;
     else if (mode === "research" || mode === "work") { line = (j || b || {}).title || ""; if (mode === "work" && j) title = "Making your " + j.kind; }
     else if (mode === "focus") line = "Stay with it. You've got this.";
     else if (mode === "game") line = "I've stopped listening so your game runs smoothly.";
@@ -184,7 +215,7 @@
 
   function clock() {
     const d = new Date();
-    q(".time").textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+    q(".time").textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true });
     q(".date").textContent = d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
     if (mode === "focus") tickFocus();
   }
@@ -226,7 +257,8 @@
     borrow(document.querySelector("#toasts"), q(".toasts"));
     root.className = "enter"; void root.offsetWidth; root.className = "";
     clock(); slow(); fast(); requestAnimationFrame(wave);
-    timers = [setInterval(clock, 1000), setInterval(fast, 2000), setInterval(slow, 30000)];
+    const tick = async () => { await get("doing", () => api.doing()); render(); };    // the timers count by the second
+    timers = [setInterval(clock, 1000), setInterval(tick, 1000), setInterval(fast, 2000), setInterval(slow, 30000)];
   }
   function leave() {
     if (!open) return;
@@ -243,6 +275,8 @@
     if (kind === "message" && d.text) { if (d.role === "user") heard = d.text; else if (!d.note) said = d.text; }
     if (kind === "approval") { D.pending = [...D.pending.filter((p) => p.id !== d.id), d]; cardSince = Date.now(); }
     if (kind === "approval_done") D.pending = D.pending.filter((p) => p.id !== d.id);
+    if (kind === "voice_line") caption(d.text, d.seconds);
+    if (kind === "state" && d.state !== "speaking") stopTurning();
     if (kind === "jobs") D.bg = d.jobs;
     if (open && !["level", "voice_level", "system"].includes(kind)) render();
   };

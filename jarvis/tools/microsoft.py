@@ -3,6 +3,7 @@
 Uses delegated permissions for the signed-in personal Microsoft account only. The token cache is
 encrypted with Windows DPAPI, so only this Windows user can read it.
 """
+import base64
 import datetime as dt
 import subprocess
 from urllib.parse import quote
@@ -156,6 +157,13 @@ def read_mail(msg_id):
     row = _mail_row(m)
     row["body"] = (m.get("body") or {}).get("content", "")[:8000]
     return row
+
+
+def pictures(msg_id, limit=3):
+    """The pictures inside or attached to an email, as bytes."""
+    rows = _req("GET", f"/me/messages/{quote(msg_id, safe='')}/attachments").get("value", [])
+    return [base64.b64decode(a["contentBytes"]) for a in rows
+            if (a.get("contentType") or "").startswith("image/") and a.get("contentBytes") and a.get("size", 0) <= 10_000_000][:limit]
 
 
 def send_mail(to, subject, body):

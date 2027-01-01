@@ -137,6 +137,8 @@ DEFAULTS = {
     "port": 8765,                    # local server for the dashboard, the orb and the phone
     "phone_screen": True,            # the Jarvis app on your phone may show this screen live
     "phone_device": "",              # the KDE Connect phone to use when several are paired: its name or id; empty = whichever is reachable
+    "update_check": True,            # look for a newer JARVIS once a day, and ask before installing it
+    "update_checked": 0,             # when that was last done
     "user_out": False,               # you are out: ring the Jarvis app on your phone when something comes up
     "keep_awake_on_ac": True,        # stop idle sleep while plugged in, so background work and the phone keep working
     "remote_host": "",               # this laptop's Tailscale name, e.g. laptop.tail1234.ts.net (filled in automatically)

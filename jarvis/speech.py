@@ -383,9 +383,10 @@ class SentenceStream:
 class Speaker:
     """Synthesises sentence by sentence and plays while the next one renders; stop() is instant."""
 
-    def __init__(self, on_state, on_error, on_level=None):
+    def __init__(self, on_state, on_error, on_level=None, on_line=None):
         self.on_state, self.on_error = on_state, on_error
         self.on_level = on_level or (lambda v: None)  # 0..1 loudness of what's being said, ~20 times a second
+        self.on_line = on_line or (lambda text, seconds: None)   # each sentence as it starts playing, for captions
         self._gen = 0
         self._speaking = threading.Event()
         self._lock = threading.Lock()
@@ -447,7 +448,8 @@ class Speaker:
             for s in (_sentences(text) if isinstance(text, str) else text):
                 if gen != self._gen:
                     break
-                hand_over(self._synth(s))
+                made = self._synth(s)
+                hand_over(made and (s, made))
             hand_over(StopIteration)
 
         with self._lock:
@@ -466,11 +468,12 @@ class Speaker:
                     break
                 if item is None:
                     continue
-                audio, rate = item
+                sentence, (audio, rate) = item
                 with self._lock:
                     if gen != self._gen:
                         break
                     sd.play((audio * float(settings["tts_volume"])).astype(np.int16), rate)
+                self.on_line(sentence, len(audio) / rate)
                 started = time.time()
                 # wait in small steps so stop() takes effect within ~50 ms, reporting loudness for the orb
                 stream = sd.get_stream()

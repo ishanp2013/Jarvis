@@ -27,6 +27,11 @@ window.onJarvis = (kind, d) => {
     case "message": onMessage(d); break;
     case "handoff": onHandoff(d); break;
     case "approval": showApproval(d); break;
+    case "model": {      // switched by voice
+      S.ai_mode = d.mode;
+      const pick = $('[data-set="ai_mode"]'); if (pick) pick.value = d.mode;
+      refreshChips(); break;
+    }
     case "approval_done": doneApproval(d); break;
     case "activity": $("#st-activity").textContent = d.text; addActivity({ ts: Date.now() / 1000, kind: "activity", text: d.text }); break;
     case "warning": toast(d.text); break;
@@ -539,7 +544,11 @@ async function refreshChips(secrets) {
   else { ai.className = "chip on"; ai.textContent = "AI: " + (names[S.llm_provider] || S.llm_provider); }
   try {
     const st = await api.ai_status();
-    if (st.active && st.active !== S.llm_provider && S.llm_provider !== "off") {
+    if (st.mode) {       // a mode picked (by voice or in Settings) says where requests go, whatever the provider box holds
+      const spent = st.mode === "groq" && st.groq_resting;
+      ai.className = spent ? "chip mid" : "chip on";
+      ai.textContent = st.mode === "split" ? "AI: Split" : "AI: " + (st.main === "groq" && !spent ? "Groq" : "Ollama");
+    } else if (S.llm_provider !== "off" && st.chain.slice(1).some((c) => c.slot === st.active)) {    // a backup is standing in
       ai.className = "chip mid"; ai.textContent = "AI: " + st.active_label;
     }
     renderBackups(st);
@@ -1298,7 +1307,7 @@ setTimeout(() => { if (!coreStarted) { window.core3dFailed = true; startCore(); 
   window.endBoot = () => setTimeout(() => $("#boot").classList.add("done"), Math.max(0, 1500 - performance.now()));
 })();
 
-setInterval(() => { $("#clock").textContent = new Date().toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }); }, 1000);
+setInterval(() => { $("#clock").textContent = new Date().toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit", hour12: true }); }, 1000);
 window.addEventListener("online", () => { $("#chip-net").className = "chip on"; $("#chip-net").textContent = "Online"; });
 window.addEventListener("offline", () => { $("#chip-net").className = "chip off"; $("#chip-net").textContent = "Offline"; });
 

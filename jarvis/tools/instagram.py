@@ -202,16 +202,3 @@ def watch(alert):
                     log.warning("instagram check failed: %s", str(e)[:200])
             time.sleep(3600)
     threading.Thread(target=loop, daemon=True, name="instagram").start()
-
-
-ASKED = re.compile(r"\b(?:how (?:are|is|did|'s)|how's|status|stats|views|likes|comments|shares|sends|viral|doing|performing|perform|best|top|brief|update|followers)\b", re.I)
-
-
-def asked(t):
-    """Whether this is a question about your own posts (and not "open instagram" or "make me a video")."""
-    if re.match(r"^(?:please )?(?:open|play|make|create|edit|record|search|find|post|upload|reply|send|message|dm|draft|write)\b", t) or "youtube" in t:
-        return False
-    if re.match(r"^(?:(?:no|wait|and|so),? )*(?:i mean(?:t)?|i'?m talking about|what about|talking about)?\s*(?:the |my |on )*(?:instagram|insta)(?: (?:one|videos?|stats?|ones))?$", t):
-        return True
-    about = re.search(r"\b(?:instagram|insta|reels?)\b|\b(?:my|the|those) (?:\w+ )?(?:videos|posts)\b|\bmy (?:\w+ )?(?:video|post|followers)\b|\b(?:videos?|posts?) (?:gone|went|go|going) viral\b|\banything (?:gone |go |went )?viral\b|\bfollowers (?:do i|have i)\b", t)
-    return bool(about and (ASKED.search(t) or re.search(r"viral|going|check|tell me|show me", t)))

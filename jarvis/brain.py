@@ -20,7 +20,7 @@ import uuid
 
 import httpx
 
-from . import ai, background, computer, extras, eyes, focus, fresh, learn, personality, phonelink, presence, preview, providers, team, videos
+from . import ai, background, computer, extras, eyes, focus, fresh, learn, personality, phonelink, presence, preview, providers, team, videos, updates
 from .agent import maildigest
 from .config import get_secret, settings
 from .tools import (builder, claudecode, codefiles, discord, files, games, github, google, home, instagram, layout, microsoft, net, notion, outlook_classic, routines,
@@ -172,6 +172,74 @@ def t_spotify(what, song=""):
     return spotify.play(what if what in ("liked", "any") else "song", song)
 
 
+@tool("email_digest", "Read the user's recent emails, including what the pictures in them show, and say what needs doing. Use it for "
+      "any question about their email: anything new, anything to do, what someone wants.")
+def t_email_digest():
+    box = mail()
+    _BRAIN[0]._mail_at = time.time()
+    return {"summary": maildigest.digest(box), "newest": [{k: r[k] for k in ("id", "from", "subject")} for r in box.recent(8)]}
+
+
+@tool("email_answer", "Reply to an email the user is talking about. It finds the email and puts the reply on a card; nothing is "
+      "sent until they approve it. Use this yourself for any reply to an email they mention. Never write the email out in chat.",
+      {"body": ("string", "the reply, in the user's words"), "from_name": ("string", "who it is to, if they said")}, ["body"])
+def t_email_answer(body, from_name=""):
+    box = mail()
+    row = maildigest.which(box, str(from_name).strip()) or maildigest.which(box, "")    # a misheard name: the card shows who
+    if not row:
+        return {"error": "There is no email in the inbox to reply to."}
+    _BRAIN[0]._request_approval("email_reply", {"id": row["id"], "body": body})
+    return {"status": "card is up, NOT sent yet", "to": row["from"], "subject": row["subject"],
+            "note": "Tell the user to check the card and press approve. If they also asked for a website, call build_project now."}
+
+
+@tool("continue_build", "Carry on a website or app that Claude Code was building and that stopped before it finished. Use it when the "
+      "user says to continue or resume building. Don't ask them anything first.", {})
+def t_continue_build():
+    return _BRAIN[0].sites.resume()
+
+
+@tool("videos_ready", "The user's own videos that are waiting to be posted to Instagram")
+def t_videos_ready():
+    rows = videos.waiting()
+    return [{"day": v["day"], "number": v["n"], "title": v["title"]} for v in rows] or "No videos are waiting to be posted."
+
+
+@tool("video_post", "Post the user's ready videos to Instagram. It only puts a card up for them to approve.",
+      {"number": ("string", "which video: 1, 2, 3, or all; leave empty for the next one")})
+def t_video_card(number=""):
+    rows, wanted = videos.waiting(), str(number).strip().lower()
+    picked = rows if wanted == "all" else [v for v in rows if str(v["n"]) == wanted] if wanted else rows[:1]
+    if not picked:
+        return "That video isn't waiting to be posted."
+    if not instagram.connected():
+        return "Instagram isn't connected. It's under Connections."
+    for v in picked:
+        _BRAIN[0]._request_approval("instagram_post", {"day": v["day"], "number": v["n"], "caption": v["caption"]},
+                                    preview={"full_path": v["path"], "caption": v["caption"]})
+    try:
+        os.startfile(picked[0]["path"])          # so they can watch it before saying yes
+    except (OSError, AttributeError):
+        pass
+    return "The card is up. Nothing is posted until they press Post it."
+
+
+@tool("video_make", "Make the user's new videos about JARVIS with Claude Code (takes a long time)",
+      {"request": ("string", "what they asked for, in their words")})
+def t_video_make(request="make today's videos"):
+    brain = _BRAIN[0]
+    if not videos.ready():
+        return "Making videos needs a video kit in the video folder, and there isn't one here."
+    if not brain.jobs:
+        return "Videos are made from the main assistant."
+    if problem := claudecode.not_ready():
+        return problem
+    if any(j.get("videos") for j in brain.jobs.active("build")):
+        return "They're already being made."
+    brain.jobs.submit("build", "Today's videos", request, videos=True)
+    return "Claude Code has started on them. It can take half an hour or more, and nothing is posted without approval."
+
+
 @tool("instagram_post", "Post one of the ready videos to Instagram", {"day": ("string", "day folder"), "number": ("integer", "video number"),
       "caption": ("string", "caption")}, ["day", "number", "caption"], approval="button")
 def t_post_video(day, number, caption):
@@ -220,7 +288,11 @@ def t_search_mail(query):
 
 @tool("email_read", "Read the full text of one email by id", {"id": ("string", "email id from a list")}, ["id"])
 def t_read_mail(id):
-    return mail().read_mail(id)
+    box = mail()
+    row = box.read_mail(id)
+    if shown := maildigest.seen(box, id):
+        row["pictures_say"] = shown
+    return row
 
 
 @tool("email_compose", "Send a new email (Outlook or Gmail, whichever is connected)",
@@ -381,7 +453,12 @@ def t_computer_confirm(what, token):
     return "Okay, carrying on."
 
 
-HIDDEN_TOOLS = {"computer_confirm", "away_on", "instagram_post"}     # raised by code, never picked by a model
+HIDDEN_TOOLS = {"computer_confirm", "away_on", "instagram_post", "update_jarvis"}     # raised by code, never picked by a model
+
+
+@tool("update_jarvis", "Internal: install the newer version of JARVIS.", {}, [], approval="voice")
+def t_update_jarvis():
+    return _BRAIN[0].update_now()
 
 
 @tool("away_on", "Internal: ring the user's phone while they're out.", {}, [], approval="voice")
@@ -560,9 +637,20 @@ def t_write_code_file(project, filename, content):
 
 
 @tool("build_project", "Build a website or app for the user with Claude Code. Jarvis first asks them the model and what it must have, "
-      "then it runs in the background", {"request": ("string", "what to build, in the user's words, with all details")}, ["request"])
-def t_build_project(request):
-    return {"status": "asking", "note": "Ask the user exactly this: " + _BRAIN[0].sites.start(request)}
+      "then it runs in the background", {"request": ("string", "what to build, in the user's words, with all details"),
+      "from_email": ("string", "only if the job comes from an email: the sender's name, or empty for the latest email from a person")}, ["request"])
+def t_build_project(request, from_email=None):
+    brain = _BRAIN[0]
+    context, files, shared = "", (), False
+    if from_email is not None and re.search(r"claude|web ?site|build|make", brain.request or "", re.I):     # they asked for it
+        box = mail()
+        row = maildigest.which(box, from_email.strip())
+        if not row:
+            return "I can't find that email in the inbox. If it's in spam, it needs marking as not spam."
+        context = f"Email subject: {row['subject']}\n{box.read_mail(row['id']).get('body', '')[:4000]}"
+        files = [(f"email-picture-{n}.png", png) for n, png in enumerate(maildigest.pictures(box, row["id"]), 1)]
+        shared = True
+    return {"status": "asking", "note": "Ask the user exactly this: " + brain.sites.start(request, context, files=files, shared=shared)}
 
 
 _BUILDER = [None]  # the self-editing Builder, set by the main Brain
@@ -611,7 +699,7 @@ _ask_tool("scholar", "school, assignments, homework, tests, deadlines, the user'
           "Classroom, what's on the calendar")
 _ask_tool("forge", "making a file: presentations, slides, documents, reports, essays, study notes, revision sheets, "
           "spreadsheets, summarising a PDF, and code files such as an HTML game, a web page or a script (it saves them in a folder)")
-_ask_tool("herald", "email, WhatsApp, Discord, Slack and Telegram: reading, writing, replying and sending messages; "
+_ask_tool("herald", "the user's Instagram numbers and posting or making their videos, any question about their email, WhatsApp, Discord, Slack and Telegram: reading, writing, replying and sending messages; "
           "adding calendar events; opening GitHub issues; adding notes to Notion")
 _ask_tool("operator", "the laptop and phone: opening, closing and arranging apps, finding files, pressing buttons, "
           "music, YouTube, games, smart home, volume, what's on screen, the clipboard, restart or shutdown")
@@ -683,7 +771,10 @@ PERSONAL_TOOLS = {n for n in TOOLS if n.startswith(("email_", "calendar_", "task
 # In private mode these still run, but what they found is shown to you and not to an online AI.
 HUSHED_TOOLS = {"find_files", "run_command"}
 # Tools that only look: a request that used nothing else may be tried again on a backup AI model.
-READ_ONLY = {"instagram_stats", "running_apps", "system_info", "web_search", "web_news", "places_search", "read_webpage", "email_unread", "email_search",
+_LOOKED = re.compile(r"\bI(?:['’]ve| have)? (?:just |now |already )?(?:re-?)?(?:checked|looked (?:at|through|in|into)|read|reviewed|scanned|gone through)\b"
+                     r"[^.!?]{0,40}\b(?:e-?mails?|inbox|mail|messages|instagram|videos?|calendar)\b", re.I)
+_PLANNED = re.compile(r"\b(?:let me|I['’]ll|I will|I['’]m going to)\s+(?:\w+\s+){0,2}?(?:send|reply|correct|read|proceed|build|make|create|start)\b|\bwill be sent\b", re.I)
+READ_ONLY = {"instagram_stats", "email_digest", "videos_ready", "running_apps", "system_info", "web_search", "web_news", "places_search", "read_webpage", "email_unread", "email_search",
              "email_read", "calendar_upcoming", "tasks_list", "my_tasks", "discord_channels", "discord_read", "whatsapp_chats",
              "github_notifications", "github_my_work", "github_repos", "github_repo_info", "weather", "games_installed", "look_at_screen",
              "clipboard_read", "notion_search", "notion_read", "drive_search", "drive_read", "slack_channels", "slack_read",
@@ -1028,6 +1119,8 @@ class Brain:
         self.worker = None          # set by the app: prepares presentations, documents and notes
         self.briefing_fn = None     # set by the app: the welcome-back briefing, as text
         self._working = None        # the specialist working right now, for the Team view
+        self.handling = {}          # requests being answered right now: thread -> (words, when it started)
+        self._update_seen = False   # whether the last look for an update reached the repository
 
     # ---------------- Builder (Jarvis changing his own code)
     def _builder_say(self, text, asking):
@@ -1051,7 +1144,7 @@ class Brain:
                  "telegram_send": "Send Telegram message", "power_laptop": "Restart or shut down the laptop",
                  "delete_file": "Delete (to the Recycle Bin)", "run_command": "Run a system command",
                  "move_file": "Move", "copy_file": "Copy", "rename_file": "Rename",
-                 "away_on": "Call your phone while you're out", "instagram_post": "Post to Instagram", "builder_request": "Change my own code", "builder_apply": "Apply this change to Jarvis",
+                 "away_on": "Call your phone while you're out", "update_jarvis": "Update JARVIS", "instagram_post": "Post to Instagram", "builder_request": "Change my own code", "builder_apply": "Apply this change to Jarvis",
                  "vacuum_start": "Start the robot vacuum", "computer_confirm": "Carry on with this step"}.get(name, name.replace("_", " ").capitalize())
         if name == "delete_file":
             try:
@@ -1249,7 +1342,7 @@ class Brain:
             return None
         if claudecode.wants_show(text):
             return self.sites.show()
-        if not claudecode.wants_build(text):
+        if not claudecode.wants_build(text) or time.time() - getattr(self, "_mail_at", 0) < 1800 and re.search(r"\b(?:it|that|this)\b", text, re.I):
             return None
         context = ""
         if re.search(r"\b(?:it|that|this|them|one)\b", text, re.I):
@@ -1386,9 +1479,12 @@ class Brain:
     # ---------------- entry point
     def handle(self, text, source="voice", channel="jarvis"):
         """channel: "jarvis" (the main chat, where Jarvis leads) or a specialist's name for a direct chat with it."""
+        me = threading.get_ident()
+        self.handling[me] = (text, time.time())
         try:
             self._handle(text, source, channel)
         finally:
+            self.handling.pop(me, None)
             self._gen = self._since = self._live = None
 
     def _cancelled(self):
@@ -1493,23 +1589,19 @@ class Brain:
             said = self.briefing_fn()
             try:
                 said += " " + maildigest.digest(mail())
+                self._mail_at = time.time()
             except Exception as e:           # no mail connected, or it can't be reached: the rest still stands
                 log.info("briefing without mail: %s", str(e)[:200])
             return said
-        if (said := self._video_command(t)) is not None:
+        # making the videos is started by code: the small local model kept saying it had started when it hadn't
+        if re.match(r"^(?:(?:hey|ok|okay|please|jarvis|can you|could you)[, ]+)*(?:make|create) (?:me )?(?:today'?s|the|some|new|\d|three)"
+                    r"(?: (?:\d|three|new|jarvis))* videos?\b", t):
             self._qowner = "herald"
-            return said
-        if maildigest.asked(t) and not self._private_cloud():       # else the plain list below keeps mail on this PC
-            self._private, self._qowner = True, "herald"
-            self.emit("activity", {"text": "Reading your emails", "agent": "herald"})
-            try:
-                return maildigest.digest(mail())
-            except Exception as e:
-                return f"I couldn't read your email. {str(e)[:200]}"
-        if instagram.asked(t) and instagram.connected():
-            self._qowner = "herald"
-            self.emit("activity", {"text": "Checking Instagram", "agent": "herald"})
-            return instagram.report(t)
+            return t_video_make(text)
+        if re.match(r"^(?:(?:hey|ok|okay|please|jarvis|can you|could you)[, ]+)*(?:post|upload)\b[^.?!]{0,30}\bvideos?\b", t):
+            self._qowner = "herald"                     # only ever puts up cards: nothing posts until you press Post it
+            n = re.search(r"\bvideo (\d)\b", t)
+            return t_video_card(n[1] if n else "all" if re.search(r"\b(?:all|videos)\b", t) else "")
         if re.match(r"^(?:what'?s new (?:today|in the world)|(?:(?:give|read|tell) me )?(?:the |today'?s )(?:news|headlines)|catch me up(?: on the news)?)$", t) \
                 and (said := fresh.highlights()):
             self._qowner = "scout"
@@ -1521,54 +1613,51 @@ class Brain:
                 self.reject(pid)
             said = win.cancel_power()
             return "Cancelled." if waiting else said
+        if re.match(r"^(?:(?:hey|ok|okay|please|jarvis|can you|could you)[, ]+)*(?:check for (?:an? |any )?(?:new )?updates?|"
+                    r"(?:are there|is there) (?:an? |any )?(?:new )?updates?(?: for you)?|update yourself)(?: please)?$", t):
+            self._qowner = "builder"
+            return self.offer_update() or ("You're on the newest version." if self._update_seen else
+                                           "I couldn't check. It needs internet, and a ZIP copy downloaded before updates were added has to be downloaded once more.")
         if not self._in_routine and (name := routines.match(t)):
             return self._run_routine(name)
         return None
 
-    def _video_command(self, t):
-        """"Make today's videos", "which videos are ready", "post video 2". Posting only raises the card."""
-        t = re.sub(r"^(?:(?:hey|ok|okay) )?(?:jarvis,? )?(?:(?:can|could) you )?(?:please )?", "", t)
-        making = re.match(r"^(?:make|create|record|film)(?: me)? (?:(?:today'?s|the|my|three|3|some|new)(?: (?:next|new))? )+videos?"
-                          r"(?: for (?:today|tomorrow|instagram|insta))?$", t)
-        listing = re.match(r"^(?:which|what|show(?: me)?|list)(?: are)?(?: (?:my|the))? videos? (?:are )?(?:ready|waiting|left)(?: to (?:be )?post(?:ed)?)?$", t)
-        posting = re.match(r"^(?:post|upload|publish) (?:(?:my|the|today'?s) )?(?:(all|first|second|third|next) )?(?:(?:of )?(?:my|the) )?"
-                           r"(?:videos?|reels?|one)(?: (?:number )?(\d|one|two|three))?(?: (?:to|on) (?:instagram|insta))?$", t)
-        if not (making or listing or posting) or not (videos.ready() or videos.days()):
+    def offer_update(self):
+        """Looks for a newer version. If there is one, puts up the card and returns what to say; else None."""
+        found = updates.check()
+        self._update_seen = found is not None
+        if not found or not found[0]:
             return None
-        if making:
-            if not videos.ready():
-                return "Making videos needs a video kit in the video folder, and there isn't one here."
-            if not self.jobs:
-                return "Videos are made from the main assistant."
-            if problem := claudecode.not_ready():
-                return problem
-            if any(j.get("videos") for j in self.jobs.active("build")):
-                return "I'm already making them."
-            self.jobs.submit("build", "Today's videos", t, videos=True)
-            return ("Claude Code is making them now. It can take half an hour or more, and uses your Claude limit. "
-                    "I'll ask before anything unusual, and nothing gets posted without your approval.")
-        rows = videos.waiting()
-        if listing:
-            if not rows:
-                return "There are no videos waiting to be posted."
-            return f"{rows[0]['day']}: " + " ".join(f"Video {v['n']}, {v['title']}." for v in rows) + " Say post video and its number."
-        if not instagram.connected():
-            return "Connect Instagram under Connections first."
-        which, num = posting[1], posting[2]
-        num = {"first": 1, "second": 2, "third": 3}.get(which) or {"one": 1, "two": 2, "three": 3}.get(num) or (int(num) if num else None)
-        every = which == "all" or not num and bool(re.search(r"videos|reels", t))
-        picked = rows if every else [v for v in rows if v["n"] == num] if num else rows[:1]
-        if not picked:
-            return "That video isn't waiting to be posted."
-        for v in picked:
-            self._request_approval("instagram_post", {"day": v["day"], "number": v["n"], "caption": v["caption"]},
-                                   preview={"full_path": v["path"], "caption": v["caption"]})
-        try:
-            os.startfile(picked[0]["path"])          # so you can watch it before you say yes
-        except (OSError, AttributeError):
-            pass
-        return (f"Video {picked[0]['n']} is playing. " if len(picked) == 1 else "") + \
-            f"Check the card{'s' if len(picked) > 1 else ''} and press Post. Nothing goes out until you do."
+        count, titles = found
+        what = "; ".join(titles[:3])
+        if not any(p["tool"] == "update_jarvis" for p in list(self.pending.values())):
+            self._request_approval("update_jarvis", {}, preview={"what": f"{count} new change(s): {what}"})
+        return f"There's an update for me: {what[:200]}. Should I update myself? Say yes or no."
+
+    def watch_updates(self):
+        """Once a day. Runs on its own thread for as long as JARVIS does."""
+        time.sleep(90)
+        while True:
+            try:
+                if settings.get("update_check", True) and time.time() - settings.get("update_checked", 0) > 86400:
+                    said = self.offer_update()
+                    if self._update_seen:
+                        settings.update({"update_checked": time.time()})
+                    if said:
+                        self.announce(said, agent="builder")
+                        self.emit("call_me", {"text": said})
+            except Exception:
+                log.exception("update check")
+            time.sleep(1800)
+
+    def update_now(self):
+        if (self.jobs and self.jobs.active()) or (self.builder and self.builder.busy) or videos._busy:
+            return "I'm in the middle of something. Say 'update yourself' when I'm done."
+        ok, said = updates.apply()
+        self.store.log("settings", said)
+        if ok and self.quit_app:
+            threading.Timer(4, self.quit_app, args=(True,)).start()     # after he has said it
+        return said
 
     def _switch_model(self, mode, size):
         if mode in ("groq", "split") and not providers.ready("groq"):
@@ -2448,6 +2537,8 @@ class Brain:
             user += f" The user lives in {settings['weather_place']}: use that city unless they name another."
         if honorific():
             user += f" Address the user respectfully as \"{honorific()}\"."
+        user += (" Email, messages, the calendar and Instagram change all the time: use a tool to look again every time you're asked, "
+                 "even if you answered a moment ago. An earlier answer in this chat is out of date.")
         if self._private_cloud():
             user += (" Private mode is on, so the user's email, calendar, tasks, Discord, GitHub, Notion, Google Drive, Slack, "
                      "Telegram, phone notifications, clipboard, folders and screen are hidden from you. If they ask about those, say private mode keeps them away from online AI, "
@@ -2517,6 +2608,8 @@ class Brain:
             self.store.log("blocked", f"{self.acting} tried {name}, which belongs to {owner}", self.acting)
             return {"error": f"{name} isn't one of your tools; it belongs to {owner}."}
         args = {k: v for k, v in (args or {}).items() if k in t["params"]}
+        if name == "build_project" and self.sites.setup and self._final:
+            return {"status": "already asked"}
         if name not in READ_ONLY and not name.startswith("ask_"):
             self._tool_runs += 1      # a request that already did something isn't re-run on a backup
         if name in PERSONAL_TOOLS:
@@ -2558,6 +2651,10 @@ class Brain:
             self._private = mine
             return {"status": "failed" if isinstance(out, dict) and out.get("exit_code") else "done",
                     "note": "Private mode keeps the result from you. The user has been shown it, so just say it's in the chat."}
+        if name == "build_project" and isinstance(out, dict) and out.get("status") == "asking":
+            card = any(p.get("tool") == "email_reply" for p in list(self.pending.values()))
+            note = "The reply is on a card: press approve to send it. " if card else ""
+            self._final = [*self._final, note + out["note"].removeprefix("Ask the user exactly this: ")]
         if name in ("web_search", "web_news") and isinstance(out, list):
             sources.extend({"title": r["title"], "url": r["url"]} for r in out[:4] if r.get("url"))
         if name == "read_webpage" and isinstance(out, dict) and out.get("url"):
@@ -2815,6 +2912,14 @@ class Brain:
         said = (reply or "").strip()
         if not said:
             return "reasoning" if self._raw_reply else None
+        if _LOOKED.search(said):          # "I've checked your emails", with nothing opened: an old answer repeated
+            return "claim"
+        if _PLANNED.search(said) and not said.endswith("?"):   # "let me send that", and then no tool
+            return "claim"
+        # Builder only changes Jarvis by using his tool: words alone have changed nothing
+        if self.acting == "builder" and re.search(r"\b(?:add|change|make|build|fix|remove|update)\b", self.request or "", re.I) \
+                and not said.endswith("?") and not _CANT.search(said):
+            return "claim"
         if said.endswith("?") or len(said) > 300:
             return None
         if m := PROMISE_RE.search(said):

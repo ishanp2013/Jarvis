@@ -12,19 +12,14 @@ class Box:
     def recent(self, limit):
         return [{"id": "1", "from": "Teacher", "subject": "Homework due", "preview": "Friday", "received": "today"}]
 
+    def spam(self, limit):
+        return []
+
     def read_mail(self, i):
         return {"body": "Hand it in on Friday."}
 
 
 class Mail(unittest.TestCase):
-    def test_no_need_to_say_which(self):
-        for t in ("can you just summarize all those emails", "check my emails",
-                  "just read all the emails and give me a summary of what all i need to be careful about and what all i should do"):
-            self.assertTrue(maildigest.asked(t), t)
-        for t in ("reply to my emails", "read the email from sam", "email sam a summary", "search my emails for the invoice",
-                  "what's my email address", "how many emails do i have"):
-            self.assertFalse(maildigest.asked(t), t)
-
     def test_digest_reads_them(self):
         with mock.patch.object(maildigest.ai, "_candidates", lambda: ["ollama"]), \
              mock.patch.object(maildigest.ai, "complete", lambda s, p, **kw: "Hand in the homework." if "Friday" in p else "?"):
@@ -36,12 +31,32 @@ class Mail(unittest.TestCase):
              mock.patch.object(maildigest.ai, "complete", side_effect=AssertionError):
             self.assertIn("Homework due", maildigest.digest(Box()))
 
-    def test_instagram_wording(self):
-        for t in ("how are the videos going", "i meant the instagram", "check my insta", "how's instagram doing"):
-            self.assertTrue(instagram.asked(t), t)
-        for t in ("open instagram", "play the video", "make me the videos for today"):
-            self.assertFalse(instagram.asked(t), t)
+    def test_spam_is_named_but_not_given_to_the_ai(self):
+        box = Box()
+        box.spam = lambda limit: [{"from": "Sam", "subject": "a website"}]
+        with mock.patch.object(maildigest.ai, "_candidates", lambda: ["ollama"]), \
+             mock.patch.object(maildigest.ai, "complete", lambda s, p, **kw: "leaked" if "coffee" in p else "Homework."):
+            said = maildigest.digest(box)
+        self.assertTrue(said.startswith("Homework."))
+        self.assertIn("in your spam folder: Sam: a website.", said)
 
+    def test_pictures_are_read_and_small_ones_skipped(self):
+        import io
+        from PIL import Image
+
+        def png(size):
+            buf = io.BytesIO()
+            Image.new("RGB", size).save(buf, "PNG")
+            return buf.getvalue()
+
+        box = Box()
+        box.pictures = lambda i, limit: [png((20, 20)), png((3000, 2000))]
+        maildigest._seen.clear()
+        with mock.patch.object(maildigest.ai, "_candidates", lambda: ["ollama"]), \
+             mock.patch.object(maildigest.ai, "complete", lambda s, p, image=None, **kw: "Espresso $3.50" if image else p):
+            self.assertEqual(len(maildigest.pictures(box, "1")), 1)
+            self.assertIn("A picture in this email says: Espresso $3.50", maildigest.digest(box))
+        maildigest._seen.clear()
 
 if __name__ == "__main__":
     unittest.main()

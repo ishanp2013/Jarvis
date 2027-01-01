@@ -40,19 +40,6 @@ class Videos(unittest.TestCase):
         videos.make({"request": "make today's videos"}, lambda: False, lambda s: False, lambda q, c: "", run=fake)
         self.assertEqual(seen, [True] * 3 + [False] * 5)
 
-    def test_saying_post_only_raises_a_card(self):
-        b = mock.Mock(jobs=None)
-        with mock.patch.object(brain.instagram, "connected", lambda: True), mock.patch.object(brain.os, "startfile", create=True), \
-             mock.patch.object(videos, "publish", side_effect=AssertionError):
-            brain.Brain._video_command(b, "post video 2")
-            self.assertEqual(b._request_approval.call_args[0][0], "instagram_post")
-            self.assertEqual(b._request_approval.call_args[0][1]["number"], 2)
-            b.reset_mock()
-            brain.Brain._video_command(b, "post today's videos")
-            self.assertEqual(b._request_approval.call_count, 2)
-            for t in ("post a message on discord", "make me a video about space", "play my video"):
-                self.assertIsNone(brain.Brain._video_command(b, t), t)
-
     def test_a_model_cannot_pick_the_posting_tool(self):
         self.assertIn("instagram_post", brain.HIDDEN_TOOLS)
         self.assertEqual(brain.TOOLS["instagram_post"]["approval"], "button")

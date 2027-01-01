@@ -129,6 +129,8 @@ Either:
 Common commands already work at this point, even with no AI.
 
 ### Step 5: Updating later
+Jarvis looks for updates once a day, whether you used Git or the ZIP. If there is one, Jarvis says what changed and asks; he installs it only when you say yes, never over your own uncommitted changes, and goes back if it won't start. You can also say "check for updates".
+
 When you download a newer version (or edit the code), just **close the Jarvis window completely and open Jarvis again** from `Jarvis.bat` or the shortcut. Jarvis notices that its background engine is older than the code and restarts it by itself. You can also press **Settings → Phone and background → Restart Jarvis**. If something still looks old, end `pythonw.exe` in Task Manager and start Jarvis again.
 
 ---
@@ -361,7 +363,7 @@ Say "post video 1" (or "post today's videos"). Jarvis plays it and shows a card 
 
 ### Email summaries and the morning brief
 
-Say "summarize my emails" and Jarvis reads the last week of your inbox and tells you what to be careful about and what to do, without asking which ones. "Give me my morning brief" (or "good morning" before noon) adds that to the usual briefing.
+Say "summarize my emails" and Jarvis reads the last week of your inbox and tells you what to be careful about and what to do, without asking which ones. With Gmail, he also names recent spam that looks like it's from a person, in case a real letter landed there. Right after a summary you can say "send him a reply saying I'm on it, and build it with Claude Code": the reply waits on a card for your approval, then he asks what the site needs. "Give me my morning brief" (or "good morning" before noon) adds that to the usual briefing.
 
 ### No setup needed
 - **Spotify:** the Microsoft Store desktop app, signed in. Works with a free account.

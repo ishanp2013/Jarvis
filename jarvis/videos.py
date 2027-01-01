@@ -17,6 +17,7 @@ from .tools import claudecode, instagram
 log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent / "video"       # the video kit; not part of what is shared on GitHub
 _busy, _lock = set(), threading.Lock()
+since = {}          # (day, number) being posted -> when it started
 
 RULES = """You are making today's short videos about JARVIS, using the video kit in this folder.
 First read the files already in films/ and src/, and the newest out/Day */Captions.txt, and work the same way. Also read covered.txt.
@@ -24,7 +25,7 @@ First read the files already in films/ and src/, and the newest out/Day */Captio
 Make 3 vertical videos in the folder out/{day}/, named "1 - Morning - Title.mp4", "2 - After school - Title.mp4" and "3 - Evening - Title.mp4",
 with out/{day}/Captions.txt laid out like the earlier ones ("===== 1 - MORNING - TITLE =====").
 Rules: speak about the maker in the third person. Show features not listed in covered.txt, and add the ones you show to it.
-Not tutorials. Every video ends by asking people to follow and then comment JARVIS. No generated music: use join.py with the
+Not tutorials. Every video ends, spoken and on screen, with: "Follow, then comment JARVIS for the link. On YouTube? The link is in the bio." Say the same in each caption. No generated music: use join.py with the
 voice-only sound. Never show real names, messages, emails or other private information; use made-up examples.
 Only say a feature exists if it does (check ../jarvis and ../README.md).
 Don't change the .py or .mjs files of the kit. Before finishing, render a few still frames and look at them.
@@ -138,6 +139,7 @@ def post(day, number, caption, announce):
         if video["posted"] or key in _busy:
             return "That one is already posted or on its way."
         _busy.add(key)
+        since[key] = time.time()
 
     def work():
         try:

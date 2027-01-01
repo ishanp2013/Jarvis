@@ -1751,7 +1751,8 @@ class DelegationTests(unittest.TestCase):
         reply, _ = self.brain._llm("what's the capital of australia")
         self.assertEqual(reply, "Canberra, sir.")
         self.assertEqual(ai.usage()["total"], 1)
-        self.assertEqual(self.tools_seen(0), {"game_mode", "ask_scholar", "ask_forge", "ask_herald", "ask_operator", "ask_scout", "ask_builder"})
+        self.assertEqual(self.tools_seen(0), {"game_mode", "ask_scholar", "ask_forge", "ask_herald", "ask_operator", "ask_scout", "ask_builder",
+                                                "email_answer", "build_project", "continue_build"})
 
     def test_delegated_with_a_tool(self):
         self.replies = [self.call("ask_operator", request="check the cpu"), self.call("system_info"), self.say("CPU is at 5%.")]

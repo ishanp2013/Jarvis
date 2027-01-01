@@ -229,6 +229,11 @@ def recent(limit=20):
     return _list("in:inbox newer_than:7d", limit)
 
 
+def spam(limit=3):
+    """Recent spam that Gmail still counts as written by a person, where a real letter can end up."""
+    return _list("in:spam category:personal newer_than:3d", limit)
+
+
 def search_mail(query, limit=10):
     return _list(query, limit)
 
@@ -249,6 +254,23 @@ def read_mail(msg_id):
     payload = m.get("payload", {})
     row["body"] = (_body(payload) or net.html_text(_body(payload, "text/html")) or m.get("snippet", ""))[:8000]
     return row
+
+
+def pictures(msg_id, limit=3):
+    """The pictures inside or attached to an email, as bytes. Pictures only linked from the web aren't fetched:
+    loading those tells the sender you opened it."""
+    found, parts = [], [_req("GET", f"{GMAIL}/messages/{msg_id}", params={"format": "full"}).get("payload", {})]
+    while parts and len(found) < limit:
+        part = parts.pop(0)
+        parts += part.get("parts", []) or []
+        body = part.get("body", {})
+        if not part.get("mimeType", "").startswith("image/") or body.get("size", 0) > 10_000_000:
+            continue
+        data = body.get("data") or (body.get("attachmentId") and
+                                    _req("GET", f"{GMAIL}/messages/{msg_id}/attachments/{body['attachmentId']}").get("data"))
+        if data:
+            found.append(base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)))
+    return found
 
 
 def _send(msg, thread=None):

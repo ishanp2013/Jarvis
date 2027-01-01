@@ -14,7 +14,7 @@ import subprocess
 import psutil
 import webview
 
-from . import ai, autostart, botintro, config, fresh, personality, phonelink, power, preview, providers, speech, storage, team
+from . import ai, autostart, botintro, config, fresh, personality, phonelink, power, preview, providers, speech, storage, team, videos
 from . import brain as brain_module
 from .agent.core import Agent
 from .agent.worker import Worker
@@ -56,8 +56,10 @@ class Jarvis:
         self.listener = None
         self.stt = speech.STT()
         self.speaker = speech.Speaker(self._on_speaking, lambda m: self.emit("warning", {"text": m}),
-                                      lambda v: self.emit("voice_level", {"rms": round(v, 3)}))
+                                      lambda v: self.emit("voice_level", {"rms": round(v, 3)}),
+                                      lambda text, seconds: self.emit("voice_line", {"text": text, "seconds": round(seconds, 2)}))
         self.brain = Brain(self.store, self.emit, self.speak, lambda: self.listener)
+        self._seen = {}     # work -> when it was first noticed, for things that don't record their own start
         self.brain.is_speaking = lambda: self.speaker.speaking
         self.focus = Focus(judge=lambda system, prompt: ai.complete(system, prompt, kind="chat", max_tokens=200),
                            say=lambda text: self.speak(text), notify=self.notify)
@@ -71,6 +73,8 @@ class Jarvis:
         self.brain.quit_app = lambda restart=False: self.quit_app(restart)
         self.brain.expect_voice = lambda: setattr(self, "voice_turn", True)
         threading.Thread(target=self.brain.builder.restore, daemon=True).start()   # cards for changes still waiting
+        threading.Thread(target=self._watch_doing, daemon=True, name="doing").start()
+        threading.Thread(target=self.brain.watch_updates, daemon=True, name="updates").start()
         self.worker = Worker(self.store, self.notify)
         self.agent = Agent(self.store, self.notify, self._reply_card, self._agent_paused, self._auto_prepare)
         self.brain.worker = self.worker
@@ -89,6 +93,37 @@ class Jarvis:
         self.phone = None          # phonelink.PhoneLink once a phone is paired
 
     # ---------- events to the UI
+    def doing(self):
+        brain, now, rows = self.brain, time.time(), []      # (key, what, detail, started or None)
+        for ident, (text, at) in list(brain.handling.items()):
+            who = brain._working
+            rows.append((("ask", ident, at), f"Answering: {text}", who.title() if who else "thinking", at))
+        for j in (brain.jobs.active() if brain.jobs else []):
+            rows.append((("job", j["id"]), j["title"], "waiting" if j["state"] == "queued" else j.get("step") or j["kind"], j["started"]))
+        if brain.builder and brain.builder.busy:
+            for j in self.store.jobs(states=("queued", "running"), limit=10):
+                if j["kind"] == "builder":
+                    d = j.get("data") or {}
+                    rows.append((("builder", j["id"]), f"Changing myself: {d.get('request', '')}", j.get("step") or "starting", j["created"]))
+        for key in list(videos._busy):
+            rows.append((("post", key), f"Posting video {key[1]} to Instagram", "uploading", videos.since.get(key)))
+        if getattr(getattr(self, "agent", None), "running", False):
+            rows.append((("check",), "Checking messages and school work", "", None))
+        current = getattr(getattr(self, "worker", None), "current", None)
+        if current:
+            rows.append((("make", str(current)[:80]), "Preparing a document", "", None))
+        self._seen = {key: self._seen.get(key, now) for key, *_ in rows}
+        return [{"title": str(what)[:60], "detail": str(detail)[:24], "seconds": int(now - (at or self._seen[key]))}
+                for key, what, detail, at in rows]
+
+    def _watch_doing(self):
+        while True:         # so the timers are right even if the cockpit is opened later
+            try:
+                self.doing()
+            except Exception:
+                log.debug("doing", exc_info=True)
+            time.sleep(2)
+
     def emit(self, kind, data=None):
         if kind == "state":
             self.state = data["state"]
@@ -1086,6 +1121,10 @@ class Api:
         return out
 
     # ---------- background tasks
+    def doing(self):
+        """Everything Jarvis is working on, with how many seconds each has been going."""
+        return self._j.doing()
+
     def jobs_status(self):
         """What's running (and recently finished) in the background."""
         return self._j.brain.jobs.status() if self._j.brain.jobs else []
@@ -1210,6 +1249,7 @@ class Api:
         slots = chain if providers.mode() else [settings.get("llm_provider")] + [f"backup:{b['id']}" for b in providers.backups()]
         return {"chain": [{"slot": s, "label": providers.label(s), "resting": u["resting"].get(s, 0)} for s in chain],
                 "active": u["active"], "active_label": providers.label(u["active"]),
+                "mode": providers.mode(), "main": providers.main(), "groq_resting": bool(u["resting"].get("groq")),
                 "backups": [{**b, "label": providers.label(f"backup:{b['id']}"),
                              "own_key": bool(config.get_secret(providers.own_key_name(b["id"]))),
                              "ready": providers.ready(f"backup:{b['id']}"),

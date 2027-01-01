@@ -57,12 +57,5 @@ class Instagram(unittest.TestCase):
         with self.assertRaises(AssertionError):
             ig._run({"id": "x"}, "INSTAGRAM_REPLY_TO_COMMENT", {})
 
-    def test_which_words_ask_about_it(self):
-        for t in ("how are my videos doing", "did anything go viral", "brief me on instagram", "how many followers do i have"):
-            self.assertTrue(ig.asked(t), t)
-        for t in ("open instagram", "make me a video about space", "how are you doing", "play my video"):
-            self.assertFalse(ig.asked(t), t)
-
-
 if __name__ == "__main__":
     unittest.main()

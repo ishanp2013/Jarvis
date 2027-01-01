@@ -54,14 +54,14 @@ AGENTS = {
 
 OWNER = {}
 for _agent, _names in {
-    "jarvis": ["game_mode", "ask_scholar", "ask_forge", "ask_herald", "ask_operator", "ask_scout", "ask_builder"],
-    "builder": ["builder_request", "builder_apply", "builder_undo", "check_preview"],
+    "jarvis": ["game_mode", "ask_scholar", "ask_forge", "ask_herald", "ask_operator", "ask_scout", "ask_builder", "email_answer", "build_project", "continue_build"],
+    "builder": ["builder_request", "builder_apply", "builder_undo", "check_preview", "update_jarvis"],
     "scholar": ["my_tasks", "my_task_add", "my_task_done", "tasks_list", "task_add", "calendar_upcoming"],
-    "forge": ["prepare_work", "write_code_file", "build_project"],
+    "forge": ["prepare_work", "write_code_file"],
     "herald": ["email_unread", "email_search", "email_read", "email_compose", "email_reply", "calendar_add",
                "discord_channels", "discord_read", "discord_post", "discord_open_chat", "whatsapp_send", "whatsapp_prepare", "whatsapp_chats", "whatsapp_read_chat",
                "slack_channels", "slack_read", "slack_post", "telegram_messages", "telegram_send",
-               "github_create_issue", "notion_add", "instagram_stats", "instagram_post"],
+               "github_create_issue", "notion_add", "instagram_stats", "instagram_post", "email_digest", "videos_ready", "video_post", "video_make"],
     "operator": ["open_app", "switch_to_app", "close_app", "arrange_windows", "find_files", "press_button",
                  "press_risky_button", "open_website", "open_youtube", "running_apps", "system_info", "media_control",
                  "spotify_play", "play_youtube", "games_installed", "launch_game", "look_at_screen", "clipboard_read",
