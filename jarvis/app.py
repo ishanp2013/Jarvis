@@ -1231,6 +1231,9 @@ class Api:
     def approve(self, pid, edits=None):
         return str(self._j.brain.approve(pid, edits))
 
+    def approve_always(self, pid, edits=None):
+        return str(self._j.brain.approve_always(pid, edits))
+
     def reject(self, pid):
         return self._j.brain.reject(pid)
 

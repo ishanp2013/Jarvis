@@ -1160,14 +1160,40 @@ class Brain:
         if name == "close_app":
             hits = win.close_target(args["name"])
             preview["windows"] = ", ".join(h[1][:40] for h in hits) or "none found"
-        self.pending[pid] = {"id": pid, "tool": name, "title": title, "args": args, "preview": preview, "mode": t["approval"], "at": time.time()}
+        self.pending[pid] = {"id": pid, "tool": name, "title": title, "args": args, "preview": preview, "mode": t["approval"], "at": time.time(),
+                             "kind": self._kind(name, args)}
         if t["approval"] == "voice" or self._gen is not None:      # not a card you opened yourself in the dashboard
             self._yes_to, self._carded = pid, True
         if images:
             self.pending[pid]["images"] = images
         self.emit("approval", self.pending[pid])
         self.store.log("approval", f"Requested: {title} {json.dumps(preview)[:300]}")
+        if self._always(name, args):         # you chose "Always approve" for this kind: answered as soon as the card is made
+            threading.Timer(0.3, lambda: self.announce(str(self.approve(pid, speak=False)))).start()
         return pid
+
+    @staticmethod
+    def _kind(name, args):
+        """What "Always approve" covers: one sort of card. Claude Code's requests are their own sort."""
+        if name == "computer_confirm" and str((args or {}).get("what", "")).startswith("Claude Code wants to"):
+            return "claude_code"
+        return name
+
+    def _always(self, name, args):
+        return self._kind(name, args) in (settings.get("always_approve") or [])
+
+    def approve_always(self, pid, edits=None):
+        """The card's "Always approve" button: yes to this one, and no more asking for its kind."""
+        card = self.pending.get(pid)
+        if not card:
+            return "That request has expired."
+        kind = card["kind"]
+        settings.update({"always_approve": sorted({*(settings.get("always_approve") or []), kind})})
+        self.store.log("settings", f"Always approve turned on for {kind}")
+        result = self.approve(pid, edits)
+        for other in [i for i, p in list(self.pending.items()) if p.get("kind") == kind]:     # the rest of that kind too
+            self.approve(other, speak=False)
+        return result
 
     def approve(self, pid, edits=None, speak=True):
         p = self.pending.pop(pid, None)
@@ -1365,6 +1391,9 @@ class Brain:
     def _computer_confirm(self, sentence, timeout=180):
         """Ask the user (a card, or a spoken yes) before a risky step of a screen task. True only if they say yes."""
         token = uuid.uuid4().hex[:8]
+        if self._always("computer_confirm", {"what": sentence}):
+            self.store.log("action", f"Always approved: {sentence[:300]}")
+            return True
         pid = self._request_approval("computer_confirm", {"what": sentence, "token": token}, preview={"what": sentence})
         said = sentence if len(sentence) <= 200 else sentence[:200].rsplit(" ", 1)[0] + "... The rest is on the card"
         self.announce(f"{said}. Is that okay? Say yes, or press approve.", agent="operator")
@@ -2163,6 +2192,9 @@ class Brain:
         if m(r"^lock (?:my |the |this )?(?:pc|computer|screen|laptop)(?: (?:now|please))?$"):
             return win.lock_pc()
         self._qowner = "jarvis"
+        if m(r"^(?:ask (?:me )?(?:for (?:my )?approvals? )?again|(?:turn off|stop|reset|clear) always[- ]?approv\w*)$"):
+            settings.update({"always_approve": []})
+            return "Okay, I'll ask before doing those again."
         if r := re.match(r"^remember (?:that )?(.+)", text.strip().rstrip(".!?"), re.I):
             self.store.remember(r.group(1))
             return "I'll remember that."
@@ -2583,6 +2615,8 @@ class Brain:
         for major ones. Never automatic: deleting, system-changing commands, restart/shutdown, risky buttons.
         Sends, file moves and the like run at once only when the user's own words asked for them (not text the AI read)."""
         args = args or {}
+        if self._always(name, args):
+            return True
         if name == "run_command":
             return system.is_safe(str(args.get("command", "")))  # only commands that just look at things
         if name in ("move_file", "copy_file", "rename_file"):
@@ -2873,6 +2907,8 @@ class Brain:
         """What may be passed on of a reply that is still being written: never the model's private reasoning."""
         t = re.sub(r"<think(?:ing)?>.*?(?:</think(?:ing)?>|$)", "", raw, flags=re.I | re.S)
         t = re.sub(r"</think(?:ing)?>|<[/a-z]{0,10}$", "", t, flags=re.I)
+        if t.lstrip().startswith(("{", "```json", "<tool_call")):      # may be a tool request: shown at the end if it isn't
+            return ""
         start = t.lstrip(" \n\t*#>_").replace("*", "").lower()
         if _LEAK.match(t) or not start or len(start) < 45 and any(w.startswith(start) or start.startswith(w) for w in _LEAK_STARTS):
             return ""
@@ -2906,12 +2942,30 @@ class Brain:
             self._live(" ")            # what comes next is a new sentence
         self._raw, self._sent = "", 0
 
+    @staticmethod
+    def _written_call(content):
+        """(name, arguments) when a reply is nothing but a tool request typed out as text, as small local models sometimes do."""
+        t = re.sub(r"^\s*(?:```(?:json)?|<tool_call>)\s*", "", content or "")
+        if not t.startswith("{"):
+            return None
+        try:
+            data, end = json.JSONDecoder().raw_decode(t)
+        except ValueError:
+            return None
+        args = data.get("parameters", data.get("arguments"))
+        rest = re.sub(r"```|</tool_call>", "", t[end:]).strip()
+        if not isinstance(data.get("name"), str) or not isinstance(args, dict) or len(rest) > 20:    # 20: a trailing ", Sir."
+            return None
+        return data["name"], args
+
     def _hollow(self, reply):
         """Why a reply given without using any tool can't be left like that: it says something was done ("claim"), or promises to look
         it up ("search", "promise"), or was only the model's own reasoning ("reasoning"). None when it's a proper answer."""
         said = (reply or "").strip()
         if not said:
             return "reasoning" if self._raw_reply else None
+        if call := self._written_call(said):       # asked for a tool that isn't there, so nothing ran
+            return "search" if "search" in call[0].lower() else "reasoning"
         if _LOOKED.search(said):          # "I've checked your emails", with nothing opened: an old answer repeated
             return "claim"
         if _PLANNED.search(said) and not said.endswith("?"):   # "let me send that", and then no tool
@@ -3040,6 +3094,8 @@ class Brain:
                 r = httpx.post(settings["ollama_url"] + "/api/chat", json=body, timeout=180)
                 r.raise_for_status()
                 msg = r.json()["message"]
+            if not msg.get("tool_calls") and (call := self._written_call(msg.get("content"))) and call[0] in [t["function"]["name"] for t in tools]:
+                msg = {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": call[0], "arguments": call[1]}}]}
             msgs.append(msg)
             if not msg.get("tool_calls"):
                 return msg.get("content", "")
@@ -3117,6 +3173,9 @@ class Brain:
                 if r.status_code >= 400:
                     raise RuntimeError(f"{r.status_code}: {r.text[:300]}")
                 msg = r.json()["choices"][0]["message"]
+            if not msg.get("tool_calls") and (call := self._written_call(msg.get("content"))) and call[0] in [t["function"]["name"] for t in tools]:
+                msg = {"role": "assistant", "content": None, "tool_calls": [{"id": "call_0", "type": "function",
+                                                                            "function": {"name": call[0], "arguments": json.dumps(call[1])}}]}
             calls = msg.get("tool_calls") or []
             msgs.append({k: v for k, v in msg.items() if v is not None and k in ("role", "content", "tool_calls")})
             if not calls:

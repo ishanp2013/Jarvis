@@ -340,8 +340,22 @@ function showApproval(p) {
     };
     act.appendChild(see);
   }
-  act.append(no, yes); card.appendChild(act);
+  const always = document.createElement("button"); always.textContent = "Always approve"; always.className = "ghost";
+  always.onclick = () => {
+    if (!window.confirm(alwaysWarning(p))) return;
+    const edits = {}; for (const [k, el] of Object.entries(inputs)) edits[k] = el.value;
+    answer(() => api.approve_always(p.id, edits));
+  };
+  act.append(no, always, yes); card.appendChild(act);
   $("#approvals").appendChild(card);
+}
+
+// Said once, before "Always approve" is turned on: what will happen from now on without asking.
+function alwaysWarning(p) {
+  const what = p.kind === "claude_code"
+    ? "Claude Code will run any command, and change or delete files on this laptop, without asking you."
+    : `JARVIS will stop asking before this: ${p.title}. He could do it by mistake, and it may not be possible to undo.`;
+  return what + '\n\nSay "ask me again" to turn this off.';
 }
 
 function doneApproval(d) { const el = $("#ap-" + d.id); if (el) el.remove(); }

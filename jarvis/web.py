@@ -28,7 +28,7 @@ TOKEN = secrets.token_urlsafe(24)
 COOKIE = "jarvis_device"
 
 # What a paired phone may do: talk to Jarvis, answer approval cards, use the laptop controls, read status.
-PHONE_METHODS = {"init", "send_text", "voice", "stop", "approve", "reject", "integrations", "activity", "ping",
+PHONE_METHODS = {"init", "send_text", "voice", "stop", "approve", "approve_always", "reject", "integrations", "activity", "ping",
                  "laptop_status", "screenshot", "running_apps", "lock_laptop", "power", "cancel_power", "game_mode",
                  "tasks", "add_task", "complete_task", "dismiss_task", "agent_status", "agent_run_now",
                  "jobs", "prepare_task", "open_result", "today", "brief_me", "team", "team_feed", "chat_history", "ask_agent",

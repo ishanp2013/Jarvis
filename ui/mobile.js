@@ -169,13 +169,18 @@ function showApproval(p) {
   const ok = document.createElement("button"); ok.textContent = "Approve";
   const answer = async (name) => {      // the card stays if the laptop can't be reached, so it can be tried again
     ok.disabled = no.disabled = true;
-    try { awaitingReply = name === "approve"; toast(await call(name, p.id)); card.remove(); }
+    try { awaitingReply = name !== "reject"; toast(await call(name, p.id)); card.remove(); }
     catch (e) { awaitingReply = false; ok.disabled = no.disabled = false; toast(e.message); }
   };
   ok.onclick = () => answer("approve");
   const no = document.createElement("button"); no.textContent = "Cancel";
   no.onclick = () => answer("reject");
-  row.append(ok, no); card.append(b, pre, row); $("#approvals").appendChild(card);
+  const always = document.createElement("button"); always.textContent = "Always approve";
+  always.onclick = () => {
+    const what = p.kind === "claude_code" ? "Claude Code will run any command on your laptop without asking." : `JARVIS will stop asking before this: ${p.title}.`;
+    if (window.confirm(what + ' It may not be possible to undo. Say "ask me again" to turn it off.')) answer("approve_always");
+  };
+  row.append(ok, always, no); card.append(b, pre, row); $("#approvals").appendChild(card);
 }
 
 // hold-to-talk: recorded here, transcribed by the laptop's own speech model
