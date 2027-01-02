@@ -265,7 +265,7 @@ class Store:
 
     def edit_memory(self, mem_id, text):
         if text.strip():
-            self._exec("UPDATE OR IGNORE memories SET text=? WHERE id=?", (redact(text.strip()[:300]), mem_id))
+            self._exec("UPDATE OR IGNORE memories SET text=? WHERE id=?", (redact(text.strip()), mem_id))
 
     def forget(self, mem_id):
         self._exec("DELETE FROM memories WHERE id=?", (mem_id,))
